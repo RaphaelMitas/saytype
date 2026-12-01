@@ -1,6 +1,5 @@
 use std::future::Future;
-use std::net::{Ipv6Addr, SocketAddr};
-use std::path::Path;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +31,6 @@ pub type Transcribe = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
 >;
 
-#[derive(Debug, PartialEq)]
 struct Event {
     kind: String,
     data: Map<String, Value>,
@@ -259,24 +257,32 @@ async fn serve_connection(stream: TcpStream, transcribe: Transcribe) {
     }
 }
 
-pub fn listen(port: u16) -> Result<TcpListener, String> {
-    let bind = || {
-        let socket = socket2::Socket::new(
-            socket2::Domain::IPV6,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )?;
-        socket.set_only_v6(false)?;
-        socket.set_reuse_address(true)?;
-        socket.set_nonblocking(true)?;
-        socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
-        socket.listen(128)?;
-        TcpListener::from_std(socket.into())
-    };
-    bind().map_err(|e: std::io::Error| format!("Can't serve on port {port}: {e}"))
+fn bind(address: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(address),
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    if address.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&address.into())?;
+    socket.listen(128)?;
+    TcpListener::from_std(socket.into())
 }
 
-pub async fn serve(listener: TcpListener, transcribe: Transcribe) {
+pub fn listen(port: u16) -> Result<[TcpListener; 2], String> {
+    let both = || {
+        let ipv4 = bind((Ipv4Addr::UNSPECIFIED, port).into())?;
+        let ipv6 = bind((Ipv6Addr::UNSPECIFIED, ipv4.local_addr()?.port()).into())?;
+        Ok([ipv4, ipv6])
+    };
+    both().map_err(|e: std::io::Error| format!("Can't serve on port {port}: {e}"))
+}
+
+async fn accept(listener: TcpListener, transcribe: Transcribe) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
@@ -287,6 +293,12 @@ pub async fn serve(listener: TcpListener, transcribe: Transcribe) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
+    }
+}
+
+pub fn serve(listeners: [TcpListener; 2], transcribe: Transcribe) {
+    for listener in listeners {
+        tokio::spawn(accept(listener, Arc::clone(&transcribe)));
     }
 }
 
@@ -415,7 +427,7 @@ pub async fn describe(address: &str) -> Result<String, ClientError> {
 }
 
 pub async fn transcribe(address: &str, audio_path: &str) -> Result<String, ClientError> {
-    let pcm: Vec<u8> = audio::read_wav(Path::new(audio_path))
+    let pcm: Vec<u8> = audio::read_wav(audio_path)
         .map_err(ClientError::Refused)?
         .into_iter()
         .flat_map(i16::to_le_bytes)
@@ -476,17 +488,12 @@ mod tests {
     async fn client_gets_the_transcript_of_the_audio_it_sent() {
         let recording = audio::TempWav::create(vec![0; 20_000]).unwrap();
 
-        let listener = listen(0).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listeners = listen(0).unwrap();
+        let port = listeners[0].local_addr().unwrap().port();
         let count_samples: Transcribe = Arc::new(|wav| {
-            Box::pin(async move {
-                Ok(format!(
-                    "{} samples",
-                    audio::read_wav(Path::new(&wav))?.len()
-                ))
-            })
+            Box::pin(async move { Ok(format!("{} samples", audio::read_wav(&wav)?.len())) })
         });
-        tokio::spawn(serve(listener, count_samples));
+        serve(listeners, count_samples);
 
         for host in ["127.0.0.1", "[::1]"] {
             let address = format!("{host}:{port}");

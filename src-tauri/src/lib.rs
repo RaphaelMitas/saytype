@@ -16,16 +16,23 @@ mod updater;
 mod vocab;
 mod wyoming;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tokio::sync::Mutex;
 
 pub use config::HotkeyConfig;
 
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum SidecarStatus {
+    Loading,
+    Ready,
+    Failed { error: String },
+}
+
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    pub sidecar_loading: AtomicBool,
+    sidecar: std::sync::Mutex<SidecarStatus>,
     pub current_hotkey: Arc<std::sync::Mutex<HotkeyConfig>>,
 }
 
@@ -33,36 +40,35 @@ impl AppState {
     pub fn new(hotkey: HotkeyConfig) -> Self {
         Self {
             is_recording: Arc::new(Mutex::new(false)),
-            sidecar_loading: AtomicBool::new(true),
+            sidecar: std::sync::Mutex::new(SidecarStatus::Loading),
             current_hotkey: Arc::new(std::sync::Mutex::new(hotkey)),
         }
     }
 }
 
-fn set_sidecar_loading(app_handle: &tauri::AppHandle, loading: bool) {
-    if let Some(state) = app_handle.try_state::<AppState>() {
-        state.sidecar_loading.store(loading, Ordering::SeqCst);
+impl AppState {
+    fn sidecar_status(&self) -> SidecarStatus {
+        self.sidecar
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn sidecar_is_loading(&self) -> bool {
+        matches!(self.sidecar_status(), SidecarStatus::Loading)
     }
 }
 
-pub(crate) fn sidecar_loading(app_handle: &tauri::AppHandle) {
-    set_sidecar_loading(app_handle, true);
-    let _ = app_handle.emit("sidecar-loading", ());
-}
-
-pub(crate) fn sidecar_ready(app_handle: &tauri::AppHandle) {
-    set_sidecar_loading(app_handle, false);
-    let _ = app_handle.emit("sidecar-ready", ());
-}
-
-pub(crate) fn sidecar_failed(app_handle: &tauri::AppHandle, error: &str) {
-    set_sidecar_loading(app_handle, false);
-    let _ = app_handle.emit("sidecar-error", error);
+pub(crate) fn set_sidecar_status(app_handle: &tauri::AppHandle, status: SidecarStatus) {
+    if let Some(state) = app_handle.try_state::<AppState>() {
+        *state.sidecar.lock().unwrap_or_else(|e| e.into_inner()) = status.clone();
+    }
+    let _ = app_handle.emit("sidecar-status", status);
 }
 
 #[tauri::command]
-async fn get_sidecar_ready(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    Ok(!state.sidecar_loading.load(Ordering::SeqCst))
+fn get_sidecar_status(state: tauri::State<'_, AppState>) -> SidecarStatus {
+    state.sidecar_status()
 }
 
 #[tauri::command]
@@ -422,7 +428,10 @@ pub fn run() {
                 println!("[TRANSCRIBER] Initializing transcription backend...");
                 if let Err(e) = transcriber::initialize(&handle_clone).await {
                     eprintln!("[TRANSCRIBER] Failed to initialize: {}", e);
-                    sidecar_failed(&handle_clone, &e);
+                    set_sidecar_status(
+                        &handle_clone,
+                        SidecarStatus::Failed { error: e.clone() },
+                    );
                     if e2e_audio.is_some() {
                         eprintln!("[E2E] FAIL: backend init error: {}", e);
                         e2e::finish(1);
@@ -447,7 +456,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_sidecar_ready,
+            get_sidecar_status,
             check_permissions,
             request_microphone_permission,
             open_privacy_settings,

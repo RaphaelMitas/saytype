@@ -259,7 +259,7 @@ pub fn wav_seconds(path: &std::path::Path) -> Option<f32> {
 }
 
 pub fn write_wav(
-    path: &std::path::Path,
+    path: impl AsRef<std::path::Path>,
     samples: impl IntoIterator<Item = i16>,
 ) -> Result<(), String> {
     let mut writer = WavWriter::create(path, WAV_SPEC)
@@ -298,7 +298,7 @@ impl Drop for TempWav {
     }
 }
 
-pub fn read_wav(path: &std::path::Path) -> Result<Vec<i16>, String> {
+pub fn read_wav(path: impl AsRef<std::path::Path>) -> Result<Vec<i16>, String> {
     let mut reader =
         hound::WavReader::open(path).map_err(|e| format!("Failed to read WAV file: {}", e))?;
     if reader.spec() != WAV_SPEC {
@@ -347,7 +347,7 @@ fn write_recording(path: &str, samples: &[f32], sample_rate: u32) -> Result<(), 
     }
     let resampled = resample_audio(samples, sample_rate, TARGET_SAMPLE_RATE)?;
     write_wav(
-        std::path::Path::new(path),
+        path,
         resampled
             .iter()
             .map(|sample| (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16),

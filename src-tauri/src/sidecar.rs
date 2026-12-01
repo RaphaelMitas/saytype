@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 use tokio::sync::Mutex;
 
+use crate::SidecarStatus;
+
 #[derive(Deserialize)]
 struct TranscribeResponse {
     success: bool,
@@ -115,7 +117,7 @@ fn reap(mut child: Child) {
 }
 
 fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
-    crate::sidecar_loading(app_handle);
+    crate::set_sidecar_status(app_handle, SidecarStatus::Loading);
     let program = get_sidecar_path(app_handle)?;
 
     println!("[SIDECAR] Spawning: {:?}", program);
@@ -144,7 +146,7 @@ fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
     match ready {
         Ok((stdin, stdout)) => {
             println!("Sidecar is ready");
-            crate::sidecar_ready(app_handle);
+            crate::set_sidecar_status(app_handle, SidecarStatus::Ready);
             Ok(SidecarProcess {
                 child,
                 stdin,
@@ -159,7 +161,9 @@ fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
 }
 
 fn reload(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
-    load(app_handle).inspect_err(|e| crate::sidecar_failed(app_handle, e))
+    load(app_handle).inspect_err(|e| {
+        crate::set_sidecar_status(app_handle, SidecarStatus::Failed { error: e.clone() })
+    })
 }
 
 pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
