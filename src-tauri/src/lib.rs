@@ -362,7 +362,7 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
             let app_config = config::load_config();
-            let is_server_only = app_config.mode == config::AppMode::ServerOnly;
+            let is_server_only = config::running_mode() == config::AppMode::ServerOnly;
             // Headless CI run: no permissions, no window, no user to drive it.
             let is_e2e = e2e::is_enabled();
 

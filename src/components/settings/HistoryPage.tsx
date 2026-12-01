@@ -257,6 +257,7 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
   };
 
   const run = (action: Promise<void>) => {
+    setNotice(null);
     action.then(reload).catch((e) => setNotice(String(e)));
   };
 
@@ -291,6 +292,7 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
             Turn On
           </Button>
         </div>
+        {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
       </>
     );
   }

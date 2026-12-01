@@ -32,7 +32,7 @@ pub struct History {
 }
 
 fn dir() -> Result<PathBuf, String> {
-    let folder = match config::load_config().mode {
+    let folder = match config::running_mode() {
         AppMode::ServerOnly => "server-history",
         _ => "history",
     };
@@ -88,7 +88,7 @@ fn clear(dir: &Path) -> Result<(), String> {
 }
 
 fn keeps(config: &AppConfig) -> bool {
-    match config.mode {
+    match config::running_mode() {
         AppMode::Local => !config.history_off,
         AppMode::ServerOnly => config.server_history,
         AppMode::ClientOnly => false,
@@ -137,7 +137,7 @@ pub fn get() -> Result<History, String> {
 
 pub fn set_keep(app_handle: &tauri::AppHandle, keep: bool) -> Result<(), String> {
     let dir = dir()?;
-    config::update(|config| match config.mode {
+    config::update(|config| match config::running_mode() {
         AppMode::ServerOnly => config.server_history = keep,
         _ => config.history_off = !keep,
     })?;

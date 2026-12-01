@@ -1,7 +1,7 @@
 use std::time::Duration;
 use tauri::Emitter;
 
-use crate::config::{load_config, AppMode, DEFAULT_SERVER_PORT};
+use crate::config::{load_config, running_mode, AppMode, DEFAULT_SERVER_PORT};
 use crate::wyoming::ClientError;
 use crate::{history, sidecar, store, wyoming, SidecarStatus};
 
@@ -29,7 +29,7 @@ fn follow_the_servers_store(app_handle: &tauri::AppHandle, server: &str) {
 /// Transcribe audio, routing to local sidecar or remote server based on config.
 pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Result<String, String> {
     let config = load_config();
-    match config.mode {
+    match running_mode() {
         AppMode::Local => sidecar::transcribe(app_handle, audio_path).await,
         AppMode::ClientOnly => {
             let text = wyoming::transcribe(config.server_address()?, audio_path)
@@ -45,7 +45,7 @@ pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Resu
 /// Initialize the transcription backend (local sidecar, remote server, or serving the network).
 pub async fn initialize(app_handle: &tauri::AppHandle) -> Result<(), String> {
     let config = load_config();
-    match config.mode {
+    match running_mode() {
         AppMode::Local => sidecar::start(app_handle).await,
         AppMode::ClientOnly => {
             let server = config.server_address()?;

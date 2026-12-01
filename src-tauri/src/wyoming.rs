@@ -23,6 +23,8 @@ const MAX_UTTERANCE_BYTES: usize =
     MAX_UTTERANCE_SECONDS * audio::TARGET_SAMPLE_RATE as usize * BYTES_PER_SAMPLE;
 const CLIENT_CHUNK_BYTES: usize = 8192;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const KEEPALIVE_AFTER: Duration = Duration::from_secs(30);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(10);
 const STORE_PREFIX: &str = "saytype-";
 const MAX_SENDER_CHARS: usize = 60;
 
@@ -279,39 +281,27 @@ async fn respond(
     }
 }
 
-async fn send_change(
-    stream: &mut BufStream<TcpStream>,
-    event: &str,
-    payload: &Value,
-) -> std::io::Result<()> {
-    let change = Event::new(
-        "saytype-changed",
-        json!({ "event": event, "payload": payload }),
-    );
-    write_event(stream, &change).await
-}
-
 async fn forward_changes(stream: &mut BufStream<TcpStream>, server: &Server) {
     let mut changes = (server.changes)();
     loop {
-        let sent = tokio::select! {
-            change = changes.recv() => match change {
-                Ok(change) => send_change(stream, &change.event, &change.payload).await,
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    match send_change(stream, "history-changed", &Value::Null).await {
-                        Ok(()) => send_change(stream, "words-changed", &Value::Null).await,
-                        failed => failed,
-                    }
+        tokio::select! {
+            change = changes.recv() => {
+                let Ok(change) = change else {
+                    return;
+                };
+                let event = Event::new(
+                    "saytype-changed",
+                    json!({ "event": change.event, "payload": change.payload }),
+                );
+                if write_event(stream, &event).await.is_err() {
+                    return;
                 }
-                Err(broadcast::error::RecvError::Closed) => return,
-            },
-            from_subscriber = read_event(stream) => match from_subscriber {
-                Ok(Some(_)) => Ok(()),
-                _ => return,
-            },
-        };
-        if sent.is_err() {
-            return;
+            }
+            from_subscriber = read_event(stream) => {
+                if !matches!(from_subscriber, Ok(Some(_))) {
+                    return;
+                }
+            }
         }
     }
 }
@@ -455,7 +445,14 @@ async fn connect(address: &str) -> Result<TcpStream, ClientError> {
     let mut last_failure = format!("{host} has no address");
     for address in addresses {
         match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address)).await {
-            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Ok(stream)) => {
+                let _ = socket2::SockRef::from(&stream).set_tcp_keepalive(
+                    &socket2::TcpKeepalive::new()
+                        .with_time(KEEPALIVE_AFTER)
+                        .with_interval(KEEPALIVE_EVERY),
+                );
+                return Ok(stream);
+            }
             Ok(Err(e)) => last_failure = e.to_string(),
             Err(_) => last_failure = format!("{address} did not answer"),
         }

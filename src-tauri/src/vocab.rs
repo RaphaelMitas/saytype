@@ -125,7 +125,7 @@ fn read_examples(vocab: &Path) -> Vec<Example> {
     storage::read_json(&examples_index(vocab))
 }
 
-/// The audio of an example that is in the index; ids come from the frontend
+/// The audio of an example that is in the index; ids come from the frontend or the network
 fn known_example(vocab: &Path, id: &str) -> Result<PathBuf, String> {
     if read_examples(vocab).iter().any(|e| e.id == id) {
         Ok(example_audio(vocab, id))
@@ -233,7 +233,7 @@ fn clean_word(word: &str, words: &[Word]) -> Result<String, String> {
 
 /// The trained head lives where transcription runs, so a client has nothing to train
 fn available() -> bool {
-    config::load_config().mode != AppMode::ClientOnly && !e2e::is_enabled()
+    config::running_mode() != AppMode::ClientOnly && !e2e::is_enabled()
 }
 
 fn set_status(app_handle: &tauri::AppHandle, trainer: &mut Trainer, status: Status) {
@@ -446,13 +446,18 @@ pub fn is_recording_example() -> bool {
     RECORDING_EXAMPLE.load(Ordering::SeqCst)
 }
 
-fn add_example(vocab: &Path, audio: &Path, text: &str, source: Source) -> Result<(), String> {
+fn add_example(samples: Vec<i16>, text: &str, source: Source) -> Result<(), String> {
+    let vocab = &vocab_dir()?;
     let example = Example {
         id: storage::new_id(),
         text: text.trim().to_string(),
         source,
     };
-    storage::move_file(audio, &example_audio(vocab, &example.id))?;
+    let recording = audio::TempWav::create(samples)?;
+    storage::move_file(
+        Path::new(&recording.path()),
+        &example_audio(vocab, &example.id),
+    )?;
     let mut examples = read_examples(vocab);
     examples.push(example);
     storage::write_json(&examples_index(vocab), &examples)
@@ -602,13 +607,7 @@ pub fn add_recorded_example(
     if !words.iter().any(|w| mentions(text, &w.word)) {
         return Err("The word for this example is no longer in the list".to_string());
     }
-    let recording = audio::TempWav::create(samples)?;
-    add_example(
-        &vocab_dir()?,
-        Path::new(&recording.path()),
-        text,
-        Source::Recorded,
-    )?;
+    add_example(samples, text, Source::Recorded)?;
     changed(app_handle);
     current_views()
 }
@@ -681,13 +680,7 @@ pub fn teach_from_history(
 
     let example_saved = audio::seconds(&recording) <= MAX_EXAMPLE_SECONDS && !words.is_empty();
     if example_saved {
-        let recording = audio::TempWav::create(recording)?;
-        add_example(
-            &vocab_dir()?,
-            Path::new(&recording.path()),
-            text,
-            Source::History,
-        )?;
+        add_example(recording, text, Source::History)?;
     }
     if added > 0 || example_saved {
         changed(app_handle);

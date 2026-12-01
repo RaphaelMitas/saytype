@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tauri::Emitter;
 use tokio::sync::broadcast;
 
-use crate::config::{load_config, AppMode};
+use crate::config::{load_config, running_mode, AppMode};
 use crate::{audio, history, vocab, wyoming};
 
 pub struct Reply {
@@ -107,9 +107,8 @@ pub async fn call(
     args: Value,
     audio: Vec<u8>,
 ) -> Result<Reply, String> {
-    let config = load_config();
-    if config.mode == AppMode::ClientOnly {
-        return wyoming::store(config.server_address()?, command, args, audio)
+    if running_mode() == AppMode::ClientOnly {
+        return wyoming::store(load_config().server_address()?, command, args, audio)
             .await
             .map_err(|e| e.to_string());
     }

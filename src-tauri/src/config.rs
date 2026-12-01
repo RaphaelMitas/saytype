@@ -205,6 +205,11 @@ pub fn load_config() -> AppConfig {
     crate::e2e::apply_mode_override(AppConfig::default())
 }
 
+pub fn running_mode() -> AppMode {
+    static AT_LAUNCH: std::sync::OnceLock<AppMode> = std::sync::OnceLock::new();
+    *AT_LAUNCH.get_or_init(|| load_config().mode)
+}
+
 fn save_config(config: &AppConfig) -> Result<(), String> {
     let path = config_path()?;
     crate::storage::write_json(&path, config)?;

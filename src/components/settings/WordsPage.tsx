@@ -330,18 +330,12 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
 
 export function WordsPage({ mode }: { mode: NetworkMode }) {
   const { value: words, setValue: setWords, unreachable } = useStored("words-changed", getWords);
-  const [status, setStatus] = useState<VocabStatus>({ state: "idle" });
+  const { value: status, setValue: setStatus } = useStored("words-changed", getVocabStatus);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const refreshStatus = () => {
-    getVocabStatus().then(setStatus).catch(console.error);
-  };
-
-  useTauriEvent("words-changed", refreshStatus);
   useTauriEvent<VocabStatus>("vocab-status", setStatus);
-  useEffect(refreshStatus, []);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -374,7 +368,7 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
     />
   );
 
-  if (unreachable || !words) return header;
+  if (unreachable || !words || !status) return header;
 
   const learning = status.state === "waiting" || status.state === "training";
   const selectedWord = words.find((w) => w.word === selected);
