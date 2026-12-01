@@ -223,10 +223,8 @@ async fn respond(
         }
         "audio-stop" => {
             let utterance = std::mem::take(pcm);
-            Ok(Some(match transcribe_pcm(&utterance, transcribe).await {
-                Ok(text) => Event::new("transcript", json!({ "text": text })),
-                Err(error) => Event::new("error", json!({ "text": error })),
-            }))
+            let text = transcribe_pcm(&utterance, transcribe).await?;
+            Ok(Some(Event::new("transcript", json!({ "text": text }))))
         }
         _ => Ok(None),
     }

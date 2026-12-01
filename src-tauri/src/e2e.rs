@@ -76,7 +76,7 @@ fn kill_registered_children() {
 
 /// Pins the transcription mode and the server port during an E2E run so the result
 /// does not depend on whatever config the developer or runner happens to have on
-/// disk. Defaults to Local, the mode CI cares about; a no-op outside E2E runs.
+/// disk. Defaults to Local; a no-op outside E2E runs.
 ///
 /// Resolved (and logged) once — load_config runs on every transcription and
 /// would otherwise spam the E2E output.

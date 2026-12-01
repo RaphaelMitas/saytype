@@ -97,7 +97,7 @@ export function GeneralPage({
         if (serverOnly && lastError) {
           return { label: "Not serving", dot: "bg-muted-foreground" };
         }
-        return { label: "Ready", dot: "bg-success" };
+        return { label: serverOnly ? "Serving" : "Ready", dot: "bg-success" };
     }
   })();
 
@@ -106,7 +106,7 @@ export function GeneralPage({
       ? "On-device"
       : network.mode === "client_only"
         ? (network.server_url ?? "Remote server")
-        : `Serving on port ${network.server_port ?? DEFAULT_PORT}`;
+        : `Port ${network.server_port ?? DEFAULT_PORT}`;
 
   return (
     <>
