@@ -74,9 +74,9 @@ fn kill_registered_children() {
     }
 }
 
-/// Pins the transcription mode during an E2E run so the result does not depend
-/// on whatever config the developer or runner happens to have on disk. Defaults
-/// to Local, the mode CI cares about; a no-op outside E2E runs.
+/// Pins the transcription mode and the server port during an E2E run so the result
+/// does not depend on whatever config the developer or runner happens to have on
+/// disk. Defaults to Local, the mode CI cares about; a no-op outside E2E runs.
 ///
 /// Resolved (and logged) once — load_config runs on every transcription and
 /// would otherwise spam the E2E output.
@@ -103,6 +103,7 @@ pub fn apply_mode_override(mut config: AppConfig) -> AppConfig {
 
     if let Some(mode) = mode {
         config.mode = *mode;
+        config.server_port = Some(crate::config::DEFAULT_SERVER_PORT);
     }
     config
 }

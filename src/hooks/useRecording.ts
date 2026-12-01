@@ -54,6 +54,6 @@ export function useRecording(): UseRecordingResult {
   return {
     state: sidecar.state !== "loading" || activity === "recording" ? activity : "initializing",
     lastTranscription,
-    lastError: sidecar.state === "failed" ? sidecar.error : dictationError,
+    lastError: dictationError ?? (sidecar.state === "failed" ? sidecar.error : null),
   };
 }

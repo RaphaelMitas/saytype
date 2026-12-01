@@ -16,9 +16,13 @@ pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Resu
     let config = load_config();
     match config.mode {
         AppMode::Local => sidecar::transcribe(app_handle, audio_path).await,
-        AppMode::ClientOnly => wyoming::transcribe(server_address(&config)?, audio_path)
-            .await
-            .map_err(|e| e.to_string()),
+        AppMode::ClientOnly => {
+            let text = wyoming::transcribe(server_address(&config)?, audio_path)
+                .await
+                .map_err(|e| e.to_string())?;
+            crate::set_sidecar_status(app_handle, SidecarStatus::Ready);
+            Ok(text)
+        }
         AppMode::ServerOnly => Err("Server mode — recording disabled".to_string()),
     }
 }

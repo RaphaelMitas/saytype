@@ -222,7 +222,10 @@ fn request(process: &mut SidecarProcess, audio_path: &str) -> Result<TranscribeR
         .stdout
         .read_line(&mut line)
         .map_err(|e| format!("The sidecar stopped: {}", e))?;
-    serde_json::from_str(&line).map_err(|_| format!("The sidecar stopped answering: {:?}", line))
+    serde_json::from_str(&line).map_err(|_| match line.trim() {
+        "" => "The sidecar stopped".to_string(),
+        answer => format!("The sidecar gave an answer Saytype can't read: {}", answer),
+    })
 }
 
 pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Result<String, String> {

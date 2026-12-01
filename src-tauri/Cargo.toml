@@ -25,7 +25,7 @@ hound = "3.5"
 rubato = "5"
 audioadapter-buffers = "5"
 
-# Dual-stack listener for Server mode
+# Listener sockets for Server mode
 socket2 = "0.6"
 
 # Lazy initialization

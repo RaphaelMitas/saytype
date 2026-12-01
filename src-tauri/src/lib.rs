@@ -44,9 +44,7 @@ impl AppState {
             current_hotkey: Arc::new(std::sync::Mutex::new(hotkey)),
         }
     }
-}
 
-impl AppState {
     fn sidecar_status(&self) -> SidecarStatus {
         self.sidecar
             .lock()
