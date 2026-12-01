@@ -453,11 +453,9 @@ fn add_example(samples: Vec<i16>, text: &str, source: Source) -> Result<(), Stri
         text: text.trim().to_string(),
         source,
     };
-    let recording = audio::TempWav::create(samples)?;
-    storage::move_file(
-        Path::new(&recording.path()),
-        &example_audio(vocab, &example.id),
-    )?;
+    std::fs::create_dir_all(examples_dir(vocab))
+        .map_err(|e| format!("Couldn't save the example: {e}"))?;
+    audio::write_wav(example_audio(vocab, &example.id), samples)?;
     let mut examples = read_examples(vocab);
     examples.push(example);
     storage::write_json(&examples_index(vocab), &examples)

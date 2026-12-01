@@ -329,8 +329,11 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
 }
 
 export function WordsPage({ mode }: { mode: NetworkMode }) {
-  const { value: words, setValue: setWords, unreachable } = useStored("words-changed", getWords);
-  const { value: status, setValue: setStatus } = useStored("words-changed", getVocabStatus);
+  const stored = useStored("words-changed", getWords);
+  const training = useStored("words-changed", getVocabStatus);
+  const { value: words, setValue: setWords } = stored;
+  const { value: status, setValue: setStatus } = training;
+  const unreachable = stored.unreachable ?? training.unreachable;
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
