@@ -96,7 +96,6 @@ function FixBar({
 function Row({
   entry,
   draft,
-  canTeach,
   onSelect,
   onDraftChange,
   onDelete,
@@ -104,7 +103,6 @@ function Row({
 }: {
   entry: HistoryEntry;
   draft: Draft | null;
-  canTeach: boolean;
   onSelect: (index: number, extend: boolean) => void;
   onDraftChange: (draft: Draft | null) => void;
   onDelete: () => void;
@@ -170,7 +168,7 @@ function Row({
         </Button>
         <p className="flex-1 text-sm leading-relaxed select-text">
           {tokens.map((token, index) =>
-            isSpace(token) || !canTeach ? (
+            isSpace(token) ? (
               // biome-ignore lint/suspicious/noArrayIndexKey: tokens have no identity beyond their position
               <span key={index}>{token}</span>
             ) : (
@@ -191,7 +189,9 @@ function Row({
             ),
           )}
         </p>
-        <span className="mt-0.5 text-xs text-muted-foreground">{timeAgo(entry.at_ms)}</span>
+        <span className="mt-0.5 text-xs text-muted-foreground">
+          {entry.sender ? `${entry.sender}, ${timeAgo(entry.at_ms)}` : timeAgo(entry.at_ms)}
+        </span>
         <Button
           variant="ghost"
           size="icon-xs"
@@ -237,10 +237,15 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
   // Per row, so starting a fix in one line keeps the unsaved fixes in another
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const canTeach = mode !== "client_only";
+  const [unreachable, setUnreachable] = useState<string | null>(null);
 
   const reload = () => {
-    getHistory().then(setHistory).catch(console.error);
+    getHistory()
+      .then((history) => {
+        setHistory(history);
+        setUnreachable(null);
+      })
+      .catch((e) => setUnreachable(String(e)));
   };
 
   useTauriEvent("history-changed", reload);
@@ -273,12 +278,21 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
     <PageHeader
       title="History"
       description={
-        canTeach
+        mode === "local"
           ? "Recent dictations. Click a misheard word to teach it."
-          : "Recent dictations. Words are taught on your Saytype server."
+          : "What your Saytype server heard, from every device. Click a misheard word to teach it."
       }
     />
   );
+
+  if (unreachable) {
+    return (
+      <>
+        {header}
+        <p className="text-sm text-destructive">{unreachable}</p>
+      </>
+    );
+  }
 
   if (!history) return header;
 
@@ -290,7 +304,9 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
           <div className="flex-1">
             <div className="text-sm font-semibold">History is off</div>
             <div className="text-xs text-muted-foreground">
-              Dictations and their audio aren't kept after they're pasted.
+              {mode === "local"
+                ? "Dictations and their audio aren't kept after they're pasted."
+                : "The server doesn't keep what it hears or the audio."}
             </div>
           </div>
           <Button variant="outline" size="sm" onClick={() => run(setKeepHistory(true))}>
@@ -307,7 +323,9 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
       {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
       {history.entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          Nothing yet. Your dictations show up here after they're pasted.
+          {mode === "local"
+            ? "Nothing yet. Your dictations show up here after they're pasted."
+            : "Nothing yet. Whatever a device sends to the server shows up here."}
         </p>
       ) : (
         <div className="flex flex-col rounded-xl border bg-card">
@@ -316,7 +334,6 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
               key={entry.id}
               entry={entry}
               draft={drafts[entry.id] ?? null}
-              canTeach={canTeach}
               onSelect={(index, extend) => select(entry, index, extend)}
               onDraftChange={(draft) => setDraft(entry.id, draft)}
               onDelete={() => run(deleteHistoryEntry(entry.id))}
@@ -327,7 +344,11 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
       )}
       <div className="flex items-center gap-1">
         <p className="flex-1 text-xs text-muted-foreground">
-          Your last 50 dictations with audio, kept only on this Mac.
+          {mode === "local" && "Your last 50 dictations with audio, kept only on this Mac."}
+          {mode === "server_only" &&
+            "The last 50 things any device sent, with audio. Saytype clients on your network can see them."}
+          {mode === "client_only" &&
+            "The last 50 things any device sent to your server, with audio, kept on the server."}
         </p>
         {history.entries.length > 0 && (
           <Button variant="ghost" size="sm" onClick={() => run(clearHistory())}>

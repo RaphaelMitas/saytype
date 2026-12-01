@@ -35,7 +35,7 @@ interface CardView {
   retry?: boolean;
 }
 
-function statusView(status: VocabStatus, words: WordView[]): CardView {
+function statusView(status: VocabStatus, words: WordView[], mode: NetworkMode): CardView {
   const pending = words.filter((w) => !w.learned).length;
   const learning = pending === 1 ? "Learning 1 new word" : `Learning ${pending} new words`;
   switch (status.state) {
@@ -43,7 +43,10 @@ function statusView(status: VocabStatus, words: WordView[]): CardView {
       return {
         busy: true,
         title: "About to learn your changes",
-        detail: "Starts shortly, or right away when you close Settings.",
+        detail:
+          mode === "client_only"
+            ? "Starts on your server shortly."
+            : "Starts shortly, or right away when you close Settings.",
       };
     case "training":
       return {
@@ -259,7 +262,7 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
     <div ref={card} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex items-center gap-2">
         <span className="flex-1 font-semibold">{word.word}</span>
-        <Button variant="ghost" size="sm" onClick={() => speakWord(word.word).catch(report)}>
+        <Button variant="ghost" size="sm" onClick={() => speakWord(word).catch(report)}>
           <Volume2 />
           Hear it
         </Button>
@@ -327,21 +330,25 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const client = mode === "client_only";
+  const [unreachable, setUnreachable] = useState<string | null>(null);
 
   const reload = () => {
-    getWords().then(setWords).catch(console.error);
+    getWords()
+      .then((words) => {
+        setWords(words);
+        setUnreachable(null);
+      })
+      .catch((e) => setUnreachable(String(e)));
   };
 
   // Listening before the first fetch, so a run finishing in between isn't missed
   useTauriEvent("words-changed", reload);
   useTauriEvent<VocabStatus>("vocab-status", setStatus);
 
+  useEffect(reload, []);
   useEffect(() => {
-    if (client) return;
-    getWords().then(setWords).catch(console.error);
     getVocabStatus().then(setStatus).catch(console.error);
-  }, [client]);
+  }, []);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -370,17 +377,11 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
     <PageHeader title="Words" description="Names and terms Saytype should spell your way." />
   );
 
-  if (client) {
+  if (unreachable) {
     return (
       <>
         {header}
-        <StatusCard
-          view={{
-            dot: "bg-primary",
-            title: "Your server's words apply",
-            detail: "Transcription runs on your Saytype server, so words are added there.",
-          }}
-        />
+        <p className="text-sm text-destructive">{unreachable}</p>
       </>
     );
   }
@@ -393,7 +394,7 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
   return (
     <>
       {header}
-      <StatusCard view={statusView(status, words)} />
+      <StatusCard view={statusView(status, words, mode)} />
 
       <form onSubmit={add} className="flex flex-col gap-1.5">
         <div className="flex gap-2">

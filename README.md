@@ -33,7 +33,7 @@ Push-to-talk dictation for macOS. Hold a key, talk, let go, and the text lands a
 
 **Shows you what it heard.** A small panel at the bottom of the screen previews the transcript while you hold the key.
 
-**Runs one Mac as a server.** Put a Mac in Server mode and other machines on your network send their audio to it. That includes Windows PCs, which run Saytype as a client, and Home Assistant, which gets the model trained on your words as its speech-to-text engine.
+**Runs one Mac as a server.** Put a Mac in Server mode and other machines on your network send their audio to it. That includes Windows PCs, which run Saytype as a client, and Home Assistant, which gets the model trained on your words as its speech-to-text engine. History and Words live on the server, and every client shows and edits that one copy, so a word fixed on any machine teaches all of them.
 
 It also updates itself in the background and installs the update when you restart or quit.
 
@@ -71,6 +71,8 @@ A Mac in Server mode speaks the [Wyoming protocol](https://www.home-assistant.io
 3. In your voice assistant's settings, choose saytype as the speech-to-text engine.
 
 If the macOS firewall is on, allow incoming connections for Saytype when it asks. The Mac has to be awake to answer. The port has no password, so keep it on a network you trust.
+
+The server keeps no History until you turn it on, on its History page or from a client. Once on, it holds the last 50 things any device sent, Home Assistant included, with the audio. Any Saytype client on the network can read, play and correct them, and can change the server's Words.
 
 Server and clients have to run the same major version. Saytype 2 clients can't talk to a Saytype 1 server, and the other way round.
 

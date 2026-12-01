@@ -1,0 +1,145 @@
+use std::sync::LazyLock;
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::Emitter;
+use tokio::sync::broadcast;
+
+use crate::config::{load_config, AppMode};
+use crate::{audio, history, vocab, wyoming};
+
+pub struct Reply {
+    pub value: Value,
+    pub audio: Vec<u8>,
+}
+
+#[derive(Clone)]
+pub struct Change {
+    pub event: String,
+    pub payload: Value,
+}
+
+pub const CHANGE_EVENTS: [&str; 3] = ["history-changed", "words-changed", "vocab-status"];
+
+static CHANGES: LazyLock<broadcast::Sender<Change>> = LazyLock::new(|| broadcast::channel(64).0);
+
+pub fn changes() -> broadcast::Receiver<Change> {
+    CHANGES.subscribe()
+}
+
+pub fn notify(app_handle: &tauri::AppHandle, event: &str, payload: impl Serialize) {
+    let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
+    let _ = app_handle.emit(event, &payload);
+    let _ = CHANGES.send(Change {
+        event: event.to_string(),
+        payload,
+    });
+}
+
+fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
+        .map_err(|_| format!("`{name}` is missing or not what the command expects"))
+}
+
+fn value(result: impl Serialize) -> Result<Reply, String> {
+    Ok(Reply {
+        value: serde_json::to_value(result).map_err(|e| e.to_string())?,
+        audio: Vec::new(),
+    })
+}
+
+fn recording(audio: Vec<u8>) -> Result<Reply, String> {
+    Ok(Reply {
+        value: Value::Null,
+        audio,
+    })
+}
+
+fn run(
+    app_handle: &tauri::AppHandle,
+    command: &str,
+    args: &Value,
+    audio: Vec<u8>,
+) -> Result<Reply, String> {
+    match command {
+        "get_history" => value(history::get()?),
+        "set_keep_history" => value(history::set_keep(app_handle, arg(args, "keep")?)?),
+        "delete_history_entry" => value(history::delete(app_handle, &arg::<String>(args, "id")?)?),
+        "clear_history" => value(history::clear_all(app_handle)?),
+        "history_audio" => recording(history::recording(&arg::<String>(args, "id")?)?),
+        "teach_from_history" => value(vocab::teach_from_history(
+            app_handle,
+            &arg::<String>(args, "id")?,
+            &arg::<String>(args, "text")?,
+            arg(args, "words")?,
+        )?),
+        "get_words" => value(vocab::get_words()?),
+        "get_vocab_status" => value(vocab::get_vocab_status()),
+        "add_word" => value(vocab::add_word(app_handle, &arg::<String>(args, "word")?)?),
+        "remove_word" => value(vocab::remove_word(
+            app_handle,
+            &arg::<String>(args, "word")?,
+        )?),
+        "set_say_as" => value(vocab::set_say_as(
+            app_handle,
+            &arg::<String>(args, "word")?,
+            arg(args, "say_as")?,
+        )?),
+        "add_example" => value(vocab::add_recorded_example(
+            app_handle,
+            &arg::<String>(args, "text")?,
+            &audio,
+        )?),
+        "delete_example" => value(vocab::delete_example(
+            app_handle,
+            &arg::<String>(args, "id")?,
+        )?),
+        "example_audio" => recording(vocab::example_recording(&arg::<String>(args, "id")?)?),
+        "retry_training" => {
+            vocab::train_if_needed(app_handle);
+            value(())
+        }
+        _ => Err(format!("Saytype doesn't know the command {command}")),
+    }
+}
+
+pub async fn call(
+    app_handle: &tauri::AppHandle,
+    command: &str,
+    args: Value,
+    audio: Vec<u8>,
+) -> Result<Reply, String> {
+    let config = load_config();
+    if config.mode == AppMode::ClientOnly {
+        return wyoming::store(config.server_address()?, command, args, audio)
+            .await
+            .map_err(|e| e.to_string());
+    }
+    let app_handle = app_handle.clone();
+    let command = command.to_string();
+    tauri::async_runtime::spawn_blocking(move || run(&app_handle, &command, &args, audio))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn store(
+    app_handle: tauri::AppHandle,
+    command: String,
+    args: Value,
+) -> Result<Value, String> {
+    Ok(call(&app_handle, &command, args, Vec::new()).await?.value)
+}
+
+#[tauri::command]
+pub async fn play_audio(
+    app_handle: tauri::AppHandle,
+    command: String,
+    id: String,
+) -> Result<(), String> {
+    let reply = call(&app_handle, &command, json!({ "id": id }), Vec::new()).await?;
+    let playing = std::env::temp_dir().join("saytype_playback.wav");
+    std::fs::write(&playing, reply.audio).map_err(|e| format!("Couldn't play it: {e}"))?;
+    audio::play_file(&playing)
+}

@@ -131,6 +131,16 @@ pub struct AppConfig {
     /// Negative so configs from before History existed, and fresh installs, keep it on
     #[serde(default)]
     pub history_off: bool,
+    #[serde(default)]
+    pub server_history: bool,
+}
+
+impl AppConfig {
+    pub fn server_address(&self) -> Result<&str, String> {
+        self.server_url
+            .as_deref()
+            .ok_or_else(|| "No server address configured".to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

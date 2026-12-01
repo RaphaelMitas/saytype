@@ -51,7 +51,7 @@ const NAV: NavItem[] = [
   { page: "general", label: "General", icon: House },
   { page: "hotkey", label: "Hotkey", icon: Keyboard, hiddenInServerMode: true },
   { page: "words", label: "Words", icon: BookA },
-  { page: "history", label: "History", icon: ClockFading, hiddenInServerMode: true },
+  { page: "history", label: "History", icon: ClockFading },
   {
     page: "post_processing",
     label: "Post-processing",

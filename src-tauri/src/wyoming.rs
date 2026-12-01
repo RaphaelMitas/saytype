@@ -10,9 +10,11 @@ use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast;
 
 use crate::audio;
 use crate::config::DEFAULT_SERVER_PORT;
+use crate::store::{Change, Reply, CHANGE_EVENTS};
 
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_UTTERANCE_SECONDS: usize = 30 * 60;
@@ -21,15 +23,31 @@ const MAX_UTTERANCE_BYTES: usize =
     MAX_UTTERANCE_SECONDS * audio::TARGET_SAMPLE_RATE as usize * BYTES_PER_SAMPLE;
 const CLIENT_CHUNK_BYTES: usize = 8192;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const STORE_PREFIX: &str = "saytype-";
+const MAX_SENDER_CHARS: usize = 60;
 
 const LANGUAGES: [&str; 25] = [
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
     "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
 ];
 
-pub type Transcribe = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync,
->;
+type Answer<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
+
+pub struct Utterance {
+    pub wav: String,
+    pub sender: String,
+}
+
+pub struct Server {
+    pub transcribe: Box<dyn Fn(Utterance) -> Answer<String> + Send + Sync>,
+    pub store: Box<dyn Fn(String, Value, Vec<u8>) -> Answer<Reply> + Send + Sync>,
+    pub changes: Box<dyn Fn() -> broadcast::Receiver<Change> + Send + Sync>,
+}
+
+struct Session {
+    pcm: Vec<u8>,
+    sender: String,
+}
 
 struct Event {
     kind: String,
@@ -165,6 +183,7 @@ fn info() -> Event {
     Event::new(
         "info",
         json!({
+            "saytype": { "shared_store": true },
             "asr": [{
                 "name": "saytype",
                 "description": "Parakeet, retrained on the words added in Saytype",
@@ -190,51 +209,117 @@ fn info() -> Event {
     )
 }
 
-async fn transcribe_pcm(pcm: &[u8], transcribe: &Transcribe) -> Result<String, String> {
+fn shares_its_store(info: &Event) -> bool {
+    info.data
+        .get("saytype")
+        .and_then(|saytype| saytype.get("shared_store"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+async fn transcribe_pcm(session: &mut Session, server: &Server) -> Result<String, String> {
+    let pcm = std::mem::take(&mut session.pcm);
     let (samples, _) = pcm.as_chunks::<BYTES_PER_SAMPLE>();
     let samples = samples.iter().copied().map(i16::from_le_bytes);
     let wav = audio::TempWav::create(samples)?;
-    transcribe(wav.path()).await
+    (server.transcribe)(Utterance {
+        wav: wav.path(),
+        sender: session.sender.clone(),
+    })
+    .await
 }
 
 async fn respond(
     event: Event,
-    pcm: &mut Vec<u8>,
-    transcribe: &Transcribe,
+    session: &mut Session,
+    server: &Server,
 ) -> Result<Option<Event>, String> {
     match event.kind.as_str() {
         "describe" => Ok(Some(info())),
         "audio-start" => {
             require_supported_audio(&event.data)?;
-            pcm.clear();
+            session.pcm.clear();
             Ok(None)
         }
         "audio-chunk" => {
             require_supported_audio(&event.data)?;
-            if pcm.len() + event.payload.len() > MAX_UTTERANCE_BYTES {
+            if session.pcm.len() + event.payload.len() > MAX_UTTERANCE_BYTES {
                 return Err(format!(
                     "Audio is longer than {} minutes",
                     MAX_UTTERANCE_SECONDS / 60
                 ));
             }
-            pcm.extend(event.payload);
+            session.pcm.extend(event.payload);
             Ok(None)
         }
         "audio-stop" => {
-            let utterance = std::mem::take(pcm);
-            let text = transcribe_pcm(&utterance, transcribe).await?;
+            let text = transcribe_pcm(session, server).await?;
             Ok(Some(Event::new("transcript", json!({ "text": text }))))
         }
-        _ => Ok(None),
+        "saytype-client" => {
+            if let Some(name) = event.data.get("name").and_then(Value::as_str) {
+                session.sender = name.chars().take(MAX_SENDER_CHARS).collect();
+            }
+            Ok(None)
+        }
+        kind => match kind.strip_prefix(STORE_PREFIX) {
+            Some(command) => {
+                let reply = (server.store)(
+                    command.replace('-', "_"),
+                    Value::Object(event.data),
+                    event.payload,
+                )
+                .await?;
+                let mut result = Event::new("saytype-result", json!({ "value": reply.value }));
+                result.payload = reply.audio;
+                Ok(Some(result))
+            }
+            None => Ok(None),
+        },
     }
 }
 
-async fn serve_connection(stream: TcpStream, transcribe: Transcribe) {
+async fn forward_changes(stream: &mut BufStream<TcpStream>, server: &Server) {
+    let mut changes = (server.changes)();
+    loop {
+        tokio::select! {
+            change = changes.recv() => match change {
+                Ok(change) => {
+                    let event = Event::new(
+                        "saytype-changed",
+                        json!({ "event": change.event, "payload": change.payload }),
+                    );
+                    if write_event(stream, &event).await.is_err() {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            from_subscriber = read_event(stream) => {
+                if !matches!(from_subscriber, Ok(Some(_))) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn serve_connection(stream: TcpStream, server: Arc<Server>) {
+    let mut session = Session {
+        pcm: Vec::new(),
+        sender: stream
+            .peer_addr()
+            .map(|peer| peer.ip().to_string())
+            .unwrap_or_default(),
+    };
     let mut stream = BufStream::new(stream);
-    let mut pcm = Vec::new();
     loop {
         let reply = match read_event(&mut stream).await {
-            Ok(Some(event)) => respond(event, &mut pcm, &transcribe).await,
+            Ok(Some(event)) if event.kind == "saytype-subscribe" => {
+                return forward_changes(&mut stream, &server).await;
+            }
+            Ok(Some(event)) => respond(event, &mut session, &server).await,
             Ok(None) | Err(ReadError::Io(_)) => return,
             Err(ReadError::Malformed(reason)) => Err(reason),
         };
@@ -279,11 +364,11 @@ pub fn listen(port: u16) -> Result<[TcpListener; 2], String> {
     both().map_err(|e: std::io::Error| format!("Can't serve on port {port}: {e}"))
 }
 
-async fn accept(listener: TcpListener, transcribe: Transcribe) {
+async fn accept(listener: TcpListener, server: Arc<Server>) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(serve_connection(stream, Arc::clone(&transcribe)));
+                tokio::spawn(serve_connection(stream, Arc::clone(&server)));
             }
             Err(e) => {
                 eprintln!("[WYOMING] Failed to accept a connection: {e}");
@@ -293,9 +378,10 @@ async fn accept(listener: TcpListener, transcribe: Transcribe) {
     }
 }
 
-pub fn serve(listeners: [TcpListener; 2], transcribe: Transcribe) {
+pub fn serve(listeners: [TcpListener; 2], server: Server) {
+    let server = Arc::new(server);
     for listener in listeners {
-        tokio::spawn(accept(listener, Arc::clone(&transcribe)));
+        tokio::spawn(accept(listener, Arc::clone(&server)));
     }
 }
 
@@ -303,6 +389,7 @@ pub fn serve(listeners: [TcpListener; 2], transcribe: Transcribe) {
 pub enum ClientError {
     Unreachable(String),
     NotSaytype2,
+    NoSharedStore,
     Refused(String),
     Lost(String),
 }
@@ -317,6 +404,10 @@ impl std::fmt::Display for ClientError {
                 )
             }
             Self::NotSaytype2 => write!(f, "Not a Saytype 2 server. Update Saytype on the Mac."),
+            Self::NoSharedStore => write!(
+                f,
+                "The server runs an older Saytype. Update it to share History and Words."
+            ),
             Self::Refused(reason) => write!(f, "{reason}"),
             Self::Lost(reason) => write!(f, "Lost the connection to the server ({reason})"),
         }
@@ -423,17 +514,97 @@ pub async fn describe(address: &str) -> Result<String, ClientError> {
     Ok(server.trim().to_string())
 }
 
+fn this_computer() -> String {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::process::Command::new("hostname")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|name| name.trim().trim_end_matches(".local").to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "A Saytype client".to_string())
+    })
+    .clone()
+}
+
 pub async fn transcribe(address: &str, audio_path: &str) -> Result<String, ClientError> {
     let pcm: Vec<u8> = audio::read_wav(audio_path)
         .map_err(ClientError::Refused)?
         .into_iter()
         .flat_map(i16::to_le_bytes)
         .collect();
-    let (mut connection, _) = Connection::open(address).await?;
+    let (mut connection, info) = Connection::open(address).await?;
+    if shares_its_store(&info) {
+        connection
+            .send(&Event::new(
+                "saytype-client",
+                json!({ "name": this_computer() }),
+            ))
+            .await?;
+    }
     let uploaded = connection.upload(&pcm).await;
     let transcript = connection.reply("transcript").await?;
     uploaded?;
     Ok(transcript.text())
+}
+
+async fn open_store(address: &str) -> Result<Connection, ClientError> {
+    let (connection, info) = Connection::open(address).await?;
+    if shares_its_store(&info) {
+        Ok(connection)
+    } else {
+        Err(ClientError::NoSharedStore)
+    }
+}
+
+pub async fn store(
+    address: &str,
+    command: &str,
+    args: Value,
+    audio: Vec<u8>,
+) -> Result<Reply, ClientError> {
+    let mut connection = open_store(address).await?;
+    let mut call = Event::new(
+        &format!("{STORE_PREFIX}{}", command.replace('_', "-")),
+        args,
+    );
+    call.payload = audio;
+    connection.send(&call).await?;
+    let mut result = connection.reply("saytype-result").await?;
+    Ok(Reply {
+        value: result.data.remove("value").unwrap_or(Value::Null),
+        audio: result.payload,
+    })
+}
+
+pub async fn follow_changes(address: &str, on_change: impl Fn(&str, Value)) -> ClientError {
+    let mut connection = match open_store(address).await {
+        Ok(connection) => connection,
+        Err(e) => return e,
+    };
+    if let Err(e) = connection
+        .send(&Event::new("saytype-subscribe", Value::Null))
+        .await
+    {
+        return e;
+    }
+    for missed_while_away in ["history-changed", "words-changed"] {
+        on_change(missed_while_away, Value::Null);
+    }
+    loop {
+        let mut change = match connection.reply("saytype-changed").await {
+            Ok(change) => change,
+            Err(e) => return e,
+        };
+        let event = change.data.get("event").and_then(Value::as_str);
+        if let Some(event) = CHANGE_EVENTS
+            .into_iter()
+            .find(|known| Some(*known) == event)
+        {
+            on_change(event, change.data.remove("payload").unwrap_or(Value::Null));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -487,10 +658,28 @@ mod tests {
 
         let listeners = listen(0).unwrap();
         let port = listeners[0].local_addr().unwrap().port();
-        let count_samples: Transcribe = Arc::new(|wav| {
-            Box::pin(async move { Ok(format!("{} samples", audio::read_wav(&wav)?.len())) })
-        });
-        serve(listeners, count_samples);
+        let (changed, _) = broadcast::channel(4);
+        let changes = changed.clone();
+        serve(
+            listeners,
+            Server {
+                transcribe: Box::new(|utterance| {
+                    Box::pin(async move {
+                        let samples = audio::read_wav(&utterance.wav)?.len();
+                        Ok(format!("{samples} samples from {}", utterance.sender))
+                    })
+                }),
+                store: Box::new(|command, args, audio| {
+                    Box::pin(async move {
+                        Ok(Reply {
+                            value: json!({ "command": command, "args": args }),
+                            audio: audio.into_iter().rev().collect(),
+                        })
+                    })
+                }),
+                changes: Box::new(move || changes.subscribe()),
+            },
+        );
 
         for host in ["127.0.0.1", "[::1]"] {
             let address = format!("{host}:{port}");
@@ -499,7 +688,47 @@ mod tests {
                 format!("saytype {}", env!("CARGO_PKG_VERSION"))
             );
             let transcript = transcribe(&address, &recording.path()).await.unwrap();
-            assert_eq!(transcript, "20000 samples");
+            assert_eq!(
+                transcript,
+                format!("20000 samples from {}", this_computer())
+            );
+
+            let reply = store(
+                &address,
+                "add_example",
+                json!({ "text": "hi" }),
+                vec![1, 2, 3],
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                reply.value,
+                json!({ "command": "add_example", "args": { "text": "hi" } })
+            );
+            assert_eq!(reply.audio, [3, 2, 1]);
         }
+
+        let (seen, mut events) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            follow_changes(&format!("127.0.0.1:{port}"), |event, payload| {
+                let _ = seen.send((event.to_string(), payload));
+            })
+            .await
+        });
+        let training = loop {
+            for event in ["not-a-saytype-event", "vocab-status"] {
+                let _ = changed.send(Change {
+                    event: event.to_string(),
+                    payload: json!({ "state": "training" }),
+                });
+            }
+            let next = tokio::time::timeout(Duration::from_millis(50), events.recv()).await;
+            match next {
+                Ok(Some((event, payload))) if event == "vocab-status" => break payload,
+                Ok(Some((event, _))) => assert_ne!(event, "not-a-saytype-event"),
+                _ => {}
+            }
+        };
+        assert_eq!(training, json!({ "state": "training" }));
     }
 }

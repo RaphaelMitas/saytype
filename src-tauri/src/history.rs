@@ -1,12 +1,11 @@
 //! Recent dictations with their audio, so a misheard word can be fixed later and the
 //! recording can teach the model the user's own voice.
 
+use crate::config::{self, AppConfig, AppMode};
+use crate::{storage, store};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use tauri::Emitter;
-
-use crate::{audio, config, storage};
 
 const LIMIT: usize = 50;
 
@@ -22,6 +21,8 @@ pub struct Entry {
     pub id: String,
     pub at_ms: u64,
     pub text: String,
+    #[serde(default)]
+    pub sender: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -46,11 +47,12 @@ fn entries(dir: &Path) -> Vec<Entry> {
     storage::read_json(&index(dir))
 }
 
-fn add(dir: &Path, audio: &Path, text: &str) -> Result<(), String> {
+fn add(dir: &Path, audio: &Path, text: &str, sender: Option<&str>) -> Result<(), String> {
     let entry = Entry {
         id: storage::new_id(),
         at_ms: storage::now_millis(),
         text: text.to_string(),
+        sender: sender.map(str::to_string),
     };
     storage::move_file(audio, &audio_path(dir, &entry.id))?;
     let mut entries = entries(dir);
@@ -81,16 +83,22 @@ fn clear(dir: &Path) -> Result<(), String> {
     }
 }
 
+fn keeps(config: &AppConfig) -> bool {
+    match config.mode {
+        AppMode::Local => !config.history_off,
+        AppMode::ServerOnly => config.server_history,
+        AppMode::ClientOnly => false,
+    }
+}
+
 /// Takes over a finished dictation's recording
-pub fn keep(app_handle: &tauri::AppHandle, audio: &Path, text: &str) {
+pub fn keep(app_handle: &tauri::AppHandle, audio: &Path, text: &str, sender: Option<&str>) {
     let _guard = lock();
-    if config::load_config().history_off {
+    if !keeps(&config::load_config()) {
         return;
     }
-    match dir().and_then(|dir| add(&dir, audio, text)) {
-        Ok(()) => {
-            let _ = app_handle.emit("history-changed", ());
-        }
+    match dir().and_then(|dir| add(&dir, audio, text, sender)) {
+        Ok(()) => store::notify(app_handle, "history-changed", ()),
         Err(e) => eprintln!("[HISTORY] Failed to keep dictation: {e}"),
     }
 }
@@ -123,49 +131,50 @@ pub fn set_text(id: &str, text: &str) -> Result<(), String> {
     storage::write_json(&index(&dir), &entries)
 }
 
-#[tauri::command]
-pub fn get_history() -> Result<History, String> {
+pub fn get() -> Result<History, String> {
     let dir = dir()?;
     let _guard = lock();
     Ok(History {
-        keep: !config::load_config().history_off,
+        keep: keeps(&config::load_config()),
         entries: entries(&dir),
     })
 }
 
-#[tauri::command]
-pub fn set_keep_history(keep: bool) -> Result<(), String> {
+pub fn set_keep(app_handle: &tauri::AppHandle, keep: bool) -> Result<(), String> {
     let dir = dir()?;
-    config::update(|config| config.history_off = !keep)?;
-    if keep {
-        return Ok(());
-    }
-    let _guard = lock();
-    clear(&dir)
-}
-
-#[tauri::command]
-pub fn delete_history_entry(id: String) -> Result<(), String> {
-    let dir = dir()?;
-    let _guard = lock();
-    remove(&dir, &id)
-}
-
-#[tauri::command]
-pub fn clear_history() -> Result<(), String> {
-    let dir = dir()?;
-    let _guard = lock();
-    clear(&dir)
-}
-
-#[tauri::command]
-pub fn play_history_entry(id: String) -> Result<(), String> {
-    let dir = dir()?;
-    let audio = {
+    config::update(|config| match config.mode {
+        AppMode::ServerOnly => config.server_history = keep,
+        _ => config.history_off = !keep,
+    })?;
+    if !keep {
         let _guard = lock();
-        known_recording(&dir, &id)?
-    };
-    audio::play_file(&audio)
+        clear(&dir)?;
+    }
+    store::notify(app_handle, "history-changed", ());
+    Ok(())
+}
+
+pub fn delete(app_handle: &tauri::AppHandle, id: &str) -> Result<(), String> {
+    let dir = dir()?;
+    let _guard = lock();
+    remove(&dir, id)?;
+    store::notify(app_handle, "history-changed", ());
+    Ok(())
+}
+
+pub fn clear_all(app_handle: &tauri::AppHandle) -> Result<(), String> {
+    let dir = dir()?;
+    let _guard = lock();
+    clear(&dir)?;
+    store::notify(app_handle, "history-changed", ());
+    Ok(())
+}
+
+pub fn recording(id: &str) -> Result<Vec<u8>, String> {
+    let dir = dir()?;
+    let _guard = lock();
+    std::fs::read(known_recording(&dir, id)?)
+        .map_err(|e| format!("Couldn't read the recording: {e}"))
 }
 
 #[cfg(test)]
@@ -189,7 +198,7 @@ mod tests {
         let dir = temp_dir();
         let store = dir.join("history");
         for i in 0..LIMIT + 2 {
-            add(&store, &recording(&dir), &format!("dictation {i}")).unwrap();
+            add(&store, &recording(&dir), &format!("dictation {i}"), None).unwrap();
         }
 
         let kept = entries(&store);
@@ -208,8 +217,8 @@ mod tests {
     fn remove_deletes_entry_and_audio() {
         let dir = temp_dir();
         let store = dir.join("history");
-        add(&store, &recording(&dir), "first").unwrap();
-        add(&store, &recording(&dir), "second").unwrap();
+        add(&store, &recording(&dir), "first", None).unwrap();
+        add(&store, &recording(&dir), "second", None).unwrap();
         let id = entries(&store)[1].id.clone();
 
         remove(&store, &id).unwrap();
@@ -217,6 +226,31 @@ mod tests {
         assert_eq!(entries(&store).len(), 1);
         assert!(!audio_path(&store, &id).exists());
         assert!(remove(&store, &id).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_index_from_before_senders_still_reads() {
+        let dir = temp_dir();
+        let store = dir.join("history");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(
+            index(&store),
+            r#"[{"id": "1", "at_ms": 5, "text": "from 2.0"}]"#,
+        )
+        .unwrap();
+        add(
+            &store,
+            &recording(&dir),
+            "from the kitchen",
+            Some("192.168.1.40"),
+        )
+        .unwrap();
+
+        let kept = entries(&store);
+        assert_eq!(kept[0].sender.as_deref(), Some("192.168.1.40"));
+        assert_eq!(kept[1].text, "from 2.0");
+        assert_eq!(kept[1].sender, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
