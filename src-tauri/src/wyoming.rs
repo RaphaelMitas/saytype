@@ -692,10 +692,8 @@ mod tests {
                 format!("saytype {}", env!("CARGO_PKG_VERSION"))
             );
             let transcript = transcribe(&address, &recording.path()).await.unwrap();
-            assert_eq!(
-                transcript,
-                format!("20000 samples from {}", this_computer())
-            );
+            let sender: String = this_computer().chars().take(MAX_SENDER_CHARS).collect();
+            assert_eq!(transcript, format!("20000 samples from {sender}"));
 
             let reply = store(
                 &address,
