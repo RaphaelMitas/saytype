@@ -26,7 +26,7 @@ const MODES: { value: NetworkMode; label: string; hint: string }[] = [
   {
     value: "server_only",
     label: "Server",
-    hint: "Serves transcription over HTTP to other machines. The hotkey is off.",
+    hint: "Serves transcription to Saytype clients and Home Assistant. The hotkey is off.",
   },
 ];
 
@@ -35,7 +35,7 @@ function parsePort(text: string): number | null {
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
 }
 
-// Keeps the URL and port whatever the mode, so switching back finds them again
+// Keeps the address and port whatever the mode, so switching back finds them again
 function toConfig(
   mode: NetworkMode,
   serverUrl: string,
@@ -87,16 +87,16 @@ export function ModePage({ platform, running, initializing }: ModePageProps) {
   const handleTestConnection = async () => {
     setConnectionStatus("Connecting…");
     try {
-      const ready = await invoke<boolean>("test_remote_connection", { serverUrl });
-      setConnectionStatus(ready ? "Connected, server ready" : "Connected, server still loading");
+      const server = await invoke<string>("test_remote_connection", { serverUrl });
+      setConnectionStatus(`Connected to ${server}`);
     } catch (error) {
-      setConnectionStatus(`Failed: ${error}`);
+      setConnectionStatus(String(error));
     }
   };
 
-  const shareUrl =
+  const shareAddress =
     localIp && running.mode === "server_only"
-      ? `http://${localIp}:${running.server_port ?? DEFAULT_PORT}`
+      ? `${localIp}:${running.server_port ?? DEFAULT_PORT}`
       : null;
 
   return (
@@ -117,12 +117,12 @@ export function ModePage({ platform, running, initializing }: ModePageProps) {
       {mode === "client_only" && (
         <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="server-url">Server URL</Label>
+            <Label htmlFor="server-url">Server address</Label>
             <Input
               id="server-url"
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
-              placeholder={`http://192.168.1.100:${DEFAULT_PORT}`}
+              placeholder={`192.168.1.100:${DEFAULT_PORT}`}
             />
           </div>
           <div className="flex items-center gap-2">
@@ -153,13 +153,13 @@ export function ModePage({ platform, running, initializing }: ModePageProps) {
               onChange={(e) => setPortText(e.target.value)}
             />
           </div>
-          {!initializing && shareUrl && (
+          {!initializing && shareAddress && (
             <Button
               variant="outline"
               className="justify-between font-mono"
-              onClick={() => copy(shareUrl)}
+              onClick={() => copy(shareAddress)}
             >
-              {shareUrl}
+              {shareAddress}
               {copied ? <Check /> : <Copy />}
             </Button>
           )}

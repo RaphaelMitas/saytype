@@ -33,8 +33,8 @@ fn on_hotkey_pressed(app_handle: &tauri::AppHandle) {
         let Some(state) = handle.try_state::<AppState>() else {
             return;
         };
-        if !*state.sidecar_ready.lock().await {
-            println!("[DEBUG] Hotkey pressed but sidecar not ready");
+        if state.sidecar_is_loading() {
+            println!("[DEBUG] Hotkey pressed but the sidecar is still loading");
             audio::play_busy_sound();
             return;
         }

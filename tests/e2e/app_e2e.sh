@@ -25,6 +25,13 @@ if [ ! -x "$APP_BIN" ]; then
     exit 1
 fi
 
+case "$(printf '%s' "${SAYTYPE_E2E_MODE:-local}" | tr '[:upper:]' '[:lower:]')" in
+    server*)
+        echo "Server mode is tested by tests/e2e/wyoming_e2e.py" >&2
+        exit 1
+        ;;
+esac
+
 if [ ! -f "$FIXTURE" ]; then
     echo "Fixture not found: $FIXTURE" >&2
     exit 1

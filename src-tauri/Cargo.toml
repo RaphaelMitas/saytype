@@ -17,7 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Async runtime
-tokio = { version = "1", features = ["sync", "fs", "macros", "rt", "time"] }
+tokio = { version = "1", features = ["sync", "fs", "macros", "rt", "time", "net", "io-util"] }
 
 # Audio recording
 cpal = "0.18"
@@ -25,8 +25,8 @@ hound = "3.5"
 rubato = "5"
 audioadapter-buffers = "5"
 
-# HTTP client for remote transcription
-reqwest = { version = "0.13", features = ["json"] }
+# Listener sockets for Server mode
+socket2 = "0.6"
 
 # Lazy initialization
 lazy_static = "1.5"

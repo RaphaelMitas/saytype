@@ -4,6 +4,11 @@ import { useTauriEvent } from "@/hooks/useTauriEvent";
 
 export type RecordingState = "initializing" | "idle" | "recording" | "processing";
 
+export type SidecarStatus =
+  | { state: "loading" }
+  | { state: "ready" }
+  | { state: "failed"; error: string };
+
 export interface Transcription {
   text: string;
   raw: string;
@@ -17,41 +22,38 @@ export interface UseRecordingResult {
 }
 
 export function useRecording(): UseRecordingResult {
-  const [state, setState] = useState<RecordingState>("initializing");
+  const [sidecar, setSidecar] = useState<SidecarStatus>({ state: "loading" });
+  const [activity, setActivity] = useState<Exclude<RecordingState, "initializing">>("idle");
   const [lastTranscription, setLastTranscription] = useState<Transcription | null>(null);
-  const [lastError, setLastError] = useState<string | null>(null);
+  const [dictationError, setDictationError] = useState<string | null>(null);
 
   // An earlier dictation can finish while the next one is already recording
-  const settle = () => setState((current) => (current === "recording" ? current : "idle"));
+  const settle = () => setActivity((current) => (current === "recording" ? current : "idle"));
 
   useEffect(() => {
-    invoke<boolean>("get_sidecar_ready").then((ready) => {
-      if (ready) setState("idle");
-    });
+    invoke<SidecarStatus>("get_sidecar_status").then((fetched) =>
+      setSidecar((fromEvent) => (fromEvent.state === "loading" ? fetched : fromEvent)),
+    );
   }, []);
 
-  useTauriEvent("sidecar-ready", () => setState("idle"));
+  useTauriEvent<SidecarStatus>("sidecar-status", setSidecar);
   useTauriEvent("recording-started", () => {
-    setState("recording");
-    setLastError(null);
+    setActivity("recording");
+    setDictationError(null);
   });
-  useTauriEvent("transcription-started", () => setState("processing"));
+  useTauriEvent("transcription-started", () => setActivity("processing"));
   useTauriEvent<Transcription>("transcription-complete", (transcription) => {
     settle();
     setLastTranscription(transcription);
   });
   useTauriEvent<string>("transcription-error", (error) => {
     settle();
-    setLastError(error);
-  });
-  useTauriEvent<string>("sidecar-error", (error) => {
-    setState("idle");
-    setLastError(error);
+    setDictationError(error);
   });
 
   return {
-    state,
+    state: sidecar.state !== "loading" || activity === "recording" ? activity : "initializing",
     lastTranscription,
-    lastError,
+    lastError: dictationError ?? (sidecar.state === "failed" ? sidecar.error : null),
   };
 }

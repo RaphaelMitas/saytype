@@ -1,9 +1,11 @@
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
+use tokio::sync::Mutex;
+
+use crate::SidecarStatus;
 
 #[derive(Deserialize)]
 struct TranscribeResponse {
@@ -23,9 +25,7 @@ struct SidecarProcess {
     stdout: BufReader<ChildStdout>,
 }
 
-lazy_static::lazy_static! {
-    static ref SIDECAR: Mutex<Option<SidecarProcess>> = Mutex::new(None);
-}
+static SIDECAR: Mutex<Option<SidecarProcess>> = Mutex::const_new(None);
 
 pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     // Sidecar naming convention: name-target_triple (production) or just name (development)
@@ -81,10 +81,7 @@ pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::Path
 
 /// Reads the sidecar's startup handshake: `{"status": "loading"}` (optional)
 /// followed by `{"status": "ready"}`.
-fn wait_for_ready(
-    reader: &mut BufReader<ChildStdout>,
-    app_handle: &tauri::AppHandle,
-) -> Result<(), String> {
+fn wait_for_ready(reader: &mut BufReader<ChildStdout>) -> Result<(), String> {
     let mut line = String::new();
     reader
         .read_line(&mut line)
@@ -95,7 +92,6 @@ fn wait_for_ready(
 
     if response.status.as_deref() == Some("loading") {
         println!("[SIDECAR] Model is loading...");
-        let _ = app_handle.emit("sidecar-loading", ());
 
         line.clear();
         reader
@@ -115,12 +111,17 @@ fn wait_for_ready(
     Ok(())
 }
 
-pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
+fn reap(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
+    crate::set_sidecar_status(app_handle, SidecarStatus::Loading);
     let program = get_sidecar_path(app_handle)?;
 
     println!("[SIDECAR] Spawning: {:?}", program);
 
-    // Spawn with stdio pipes (inherit stderr so we see Python debug output)
     let mut child = std::process::Command::new(&program)
         .args(crate::vocab::serving_args()?)
         .stdin(Stdio::piped())
@@ -131,49 +132,49 @@ pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
 
     crate::e2e::register_child(child.id());
 
-    let stdin = child.stdin.take().ok_or_else(|| {
-        let _ = child.kill();
-        let _ = child.wait();
-        "Failed to get sidecar stdin".to_string()
-    })?;
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Failed to get sidecar stdout".to_string());
-        }
-    };
-
-    let mut reader = BufReader::new(stdout);
-
-    // A child dropped on the error path stays alive (Child's Drop does not
-    // kill), so a failed handshake must reap it here.
-    if let Err(e) = wait_for_ready(&mut reader, app_handle) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
-    }
-
-    // Store the process
-    {
-        let mut sidecar = SIDECAR.lock().map_err(|e| e.to_string())?;
-        *sidecar = Some(SidecarProcess {
-            child,
-            stdin,
-            stdout: reader,
+    let ready = child
+        .stdin
+        .take()
+        .zip(child.stdout.take())
+        .ok_or_else(|| "Failed to open the sidecar's pipes".to_string())
+        .and_then(|(stdin, stdout)| {
+            let mut stdout = BufReader::new(stdout);
+            wait_for_ready(&mut stdout)?;
+            Ok((stdin, stdout))
         });
-    } // Drop the lock before awaiting
 
-    if let Some(state) = app_handle.try_state::<crate::AppState>() {
-        let mut sidecar_ready = state.sidecar_ready.lock().await;
-        *sidecar_ready = true;
+    match ready {
+        Ok((stdin, stdout)) => {
+            println!("Sidecar is ready");
+            crate::set_sidecar_status(app_handle, SidecarStatus::Ready);
+            Ok(SidecarProcess {
+                child,
+                stdin,
+                stdout,
+            })
+        }
+        Err(e) => {
+            reap(child);
+            Err(e)
+        }
     }
+}
 
-    let _ = app_handle.emit("sidecar-ready", ());
+fn reload(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
+    load(app_handle).inspect_err(|e| {
+        crate::set_sidecar_status(app_handle, SidecarStatus::Failed { error: e.clone() })
+    })
+}
 
-    println!("Sidecar is ready");
-    Ok(())
+pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
+    let mut sidecar = SIDECAR.lock().await;
+    let app_handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        *sidecar = Some(load(&app_handle)?);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Stops the sidecar, asking politely first. Safe to call when none is running.
@@ -204,51 +205,60 @@ pub fn shutdown() {
         }
     }
 
-    let _ = process.child.kill();
-    let _ = process.child.wait();
+    reap(process.child);
 }
 
-pub async fn transcribe(
-    _app_handle: &tauri::AppHandle,
-    audio_path: &str,
-) -> Result<String, String> {
-    let mut sidecar = SIDECAR.lock().map_err(|e| e.to_string())?;
-    let process = sidecar.as_mut().ok_or("Sidecar not running")?;
-
-    // Send transcribe command
+fn request(process: &mut SidecarProcess, audio_path: &str) -> Result<TranscribeResponse, String> {
     let command = serde_json::json!({
         "command": "transcribe",
         "audio_path": audio_path
     });
-
     writeln!(process.stdin, "{}", command)
-        .map_err(|e| format!("Failed to send command to sidecar: {}", e))?;
-    process
-        .stdin
-        .flush()
-        .map_err(|e| format!("Failed to flush sidecar stdin: {}", e))?;
+        .and_then(|_| process.stdin.flush())
+        .map_err(|e| format!("The sidecar stopped: {}", e))?;
 
-    // Read response
     let mut line = String::new();
     process
         .stdout
         .read_line(&mut line)
-        .map_err(|e| format!("Failed to read from sidecar: {}", e))?;
+        .map_err(|e| format!("The sidecar stopped: {}", e))?;
+    serde_json::from_str(&line).map_err(|_| match line.trim() {
+        "" => "The sidecar stopped".to_string(),
+        answer => format!("The sidecar gave an answer Saytype can't read: {}", answer),
+    })
+}
 
-    let response: TranscribeResponse = serde_json::from_str(&line).map_err(|e| {
-        format!(
-            "Failed to parse transcription response: {} - Raw: {}",
-            e, line
-        )
-    })?;
-
-    if response.success {
-        response
-            .text
-            .ok_or_else(|| "No text in response".to_string())
-    } else {
-        Err(response
-            .error
-            .unwrap_or_else(|| "Unknown error".to_string()))
-    }
+pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Result<String, String> {
+    let mut sidecar = SIDECAR.lock().await;
+    let app_handle = app_handle.clone();
+    let audio_path = audio_path.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut process = match sidecar.take() {
+            Some(process) => process,
+            None => reload(&app_handle)?,
+        };
+        match request(&mut process, &audio_path) {
+            Ok(response) => {
+                *sidecar = Some(process);
+                if response.success {
+                    response
+                        .text
+                        .ok_or_else(|| "No text in response".to_string())
+                } else {
+                    Err(response
+                        .error
+                        .unwrap_or_else(|| "Unknown error".to_string()))
+                }
+            }
+            Err(stopped) => {
+                reap(process.child);
+                tauri::async_runtime::spawn_blocking(move || {
+                    *sidecar = reload(&app_handle).ok();
+                });
+                Err(stopped)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

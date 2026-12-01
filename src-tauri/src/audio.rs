@@ -7,7 +7,14 @@ use rubato::{Fft, FixedSync, Resampler};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
-const TARGET_SAMPLE_RATE: u32 = 16000; // 16kHz for Whisper/Parakeet
+pub const TARGET_SAMPLE_RATE: u32 = 16000; // 16kHz for Whisper/Parakeet
+
+const WAV_SPEC: WavSpec = WavSpec {
+    channels: 1,
+    sample_rate: TARGET_SAMPLE_RATE,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+};
 
 /// Push-to-talk recorder using native CPAL for audio capture
 pub struct PushToTalkRecorder {
@@ -251,31 +258,59 @@ pub fn wav_seconds(path: &std::path::Path) -> Option<f32> {
     Some(reader.duration() as f32 / reader.spec().sample_rate as f32)
 }
 
-/// Write samples to a WAV file
-fn write_wav_file(path: &str, samples: &[f32], sample_rate: u32) -> Result<(), String> {
-    let spec = WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-
-    let mut writer =
-        WavWriter::create(path, spec).map_err(|e| format!("Failed to create WAV file: {}", e))?;
-
-    for &sample in samples {
-        // Convert f32 [-1.0, 1.0] to i16
-        let sample_i16 = (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+pub fn write_wav(
+    path: impl AsRef<std::path::Path>,
+    samples: impl IntoIterator<Item = i16>,
+) -> Result<(), String> {
+    let mut writer = WavWriter::create(path, WAV_SPEC)
+        .map_err(|e| format!("Failed to create WAV file: {}", e))?;
+    for sample in samples {
         writer
-            .write_sample(sample_i16)
+            .write_sample(sample)
             .map_err(|e| format!("Failed to write sample: {}", e))?;
     }
-
     writer
         .finalize()
-        .map_err(|e| format!("Failed to finalize WAV file: {}", e))?;
+        .map_err(|e| format!("Failed to finalize WAV file: {}", e))
+}
 
-    Ok(())
+pub struct TempWav(std::path::PathBuf);
+
+impl TempWav {
+    pub fn create(samples: impl IntoIterator<Item = i16>) -> Result<Self, String> {
+        let wav = Self(std::env::temp_dir().join(format!(
+            "saytype_{}_{}.wav",
+            std::process::id(),
+            crate::storage::new_id()
+        )));
+        write_wav(&wav.0, samples)?;
+        Ok(wav)
+    }
+
+    pub fn path(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempWav {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn read_wav(path: impl AsRef<std::path::Path>) -> Result<Vec<i16>, String> {
+    let mut reader =
+        hound::WavReader::open(path).map_err(|e| format!("Failed to read WAV file: {}", e))?;
+    if reader.spec() != WAV_SPEC {
+        return Err(format!(
+            "Expected 16 kHz, 16-bit, mono audio, got {:?}",
+            reader.spec()
+        ));
+    }
+    reader
+        .samples()
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("Failed to read WAV file: {}", e))
 }
 
 // Global recorder using std Mutex for thread-safety
@@ -311,7 +346,12 @@ fn write_recording(path: &str, samples: &[f32], sample_rate: u32) -> Result<(), 
         return Err("No audio samples recorded".to_string());
     }
     let resampled = resample_audio(samples, sample_rate, TARGET_SAMPLE_RATE)?;
-    write_wav_file(path, &resampled, TARGET_SAMPLE_RATE)
+    write_wav(
+        path,
+        resampled
+            .iter()
+            .map(|sample| (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16),
+    )
 }
 
 /// Loudness of the last 50ms on a 0..1 scale over -40dB..-10dB, where speech mostly sits.

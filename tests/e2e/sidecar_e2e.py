@@ -6,8 +6,7 @@ Exercises the binary in all the modes the Tauri app relies on:
 
     1. --transcribe        one-shot CLI transcription
     2. stdin/stdout IPC    the protocol sidecar.rs speaks
-    3. --http              the protocol remote.rs / transcriber.rs speak
-    4. --train             custom-word training, as vocab.rs runs it, then
+    3. --train             custom-word training, as vocab.rs runs it, then
                            IPC with --vocab-dir picking up the trained head
 
 The point of running the *frozen* binary rather than transcribe_server.py is
@@ -19,11 +18,9 @@ Usage:
 """
 
 import argparse
-import http.client
 import json
 import queue
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -111,12 +108,6 @@ def next_json(reader: LineReader, timeout: float) -> dict:
         return json.loads(line)
     except json.JSONDecodeError as e:
         raise TestFailure(f"expected JSON on stdout, got {line!r} ({e})") from None
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def terminate(proc: subprocess.Popen) -> None:
@@ -214,61 +205,9 @@ def test_ipc_mode(binary: Path, fixture: Path, expected: str) -> None:
         terminate(proc)
 
 
-def http_request(
-    port: int, method: str, path: str, body: bytes | None = None, host: str = "127.0.0.1"
-):
-    conn = http.client.HTTPConnection(host, port, timeout=TRANSCRIBE_TIMEOUT)
-    try:
-        headers = {"Content-Type": "application/octet-stream"} if body else {}
-        conn.request(method, path, body=body, headers=headers)
-        resp = conn.getresponse()
-        return resp.status, json.loads(resp.read())
-    finally:
-        conn.close()
-
-
-def test_http_mode(binary: Path, fixture: Path, expected: str) -> None:
-    """Mode 3: the HTTP server that remote.rs talks to in client/server mode."""
-    print("\n=== Mode 3: --http ===")
-    port = free_port()
-    proc = subprocess.Popen(
-        [str(binary), "--http", "--host", "::", "--port", str(port)],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=None,
-        text=True,
-        bufsize=1,
-    )
-    try:
-        stdout = LineReader(proc.stdout, "stdout")
-        # transcriber.rs blocks on this exact substring to decide the server is up.
-        stdout.wait_for("[HTTP] Listening on", READY_TIMEOUT)
-
-        # .local names often resolve to IPv6 first, so the server must answer on both
-        for host in ("127.0.0.1", "::1"):
-            status, health = http_request(port, "GET", "/health", host=host)
-            if status != 200 or health.get("status") != "ready":
-                raise TestFailure(
-                    f"/health on {host} returned {status} {health}, expected 200 ready"
-                )
-        print("  /health OK on IPv4 and IPv6")
-
-        status, result = http_request(port, "POST", "/transcribe", fixture.read_bytes())
-        if status != 200 or not result.get("success"):
-            raise TestFailure(f"/transcribe returned {status} {result}")
-        assert_transcript(result.get("text", ""), expected, "HTTP")
-
-        status, _ = http_request(port, "GET", "/nope")
-        if status != 404:
-            raise TestFailure(f"expected 404 for unknown path, got {status}")
-        print("  404 handling OK")
-    finally:
-        terminate(proc)
-
-
 def test_train_mode(binary: Path, fixture: Path, expected: str) -> None:
-    """Mode 4: --train writes a head, and a serving sidecar swaps it in before transcribing."""
-    print("\n=== Mode 4: --train, then IPC with --vocab-dir ===")
+    """Mode 3: --train writes a head, and a serving sidecar swaps it in before transcribing."""
+    print("\n=== Mode 3: --train, then IPC with --vocab-dir ===")
     with tempfile.TemporaryDirectory() as tmp:
         vocab = Path(tmp)
         job = vocab / "job.json"
@@ -354,7 +293,7 @@ def main() -> int:
     print(f"Fixture: {args.fixture}")
     print(f"Expect:  {args.expect!r}")
 
-    tests = [test_cli_mode, test_ipc_mode, test_http_mode, test_train_mode]
+    tests = [test_cli_mode, test_ipc_mode, test_train_mode]
     failures: list[str] = []
     for test in tests:
         started = time.monotonic()

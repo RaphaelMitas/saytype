@@ -7,7 +7,6 @@ mod history;
 mod hotkey;
 mod post_processing;
 mod preview;
-mod remote;
 mod sidecar;
 mod storage;
 mod text_insertion;
@@ -15,6 +14,7 @@ mod transcriber;
 mod tray;
 mod updater;
 mod vocab;
+mod wyoming;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
@@ -22,9 +22,17 @@ use tokio::sync::Mutex;
 
 pub use config::HotkeyConfig;
 
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum SidecarStatus {
+    Loading,
+    Ready,
+    Failed { error: String },
+}
+
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    pub sidecar_ready: Arc<Mutex<bool>>,
+    sidecar: std::sync::Mutex<SidecarStatus>,
     pub current_hotkey: Arc<std::sync::Mutex<HotkeyConfig>>,
 }
 
@@ -32,16 +40,33 @@ impl AppState {
     pub fn new(hotkey: HotkeyConfig) -> Self {
         Self {
             is_recording: Arc::new(Mutex::new(false)),
-            sidecar_ready: Arc::new(Mutex::new(false)),
+            sidecar: std::sync::Mutex::new(SidecarStatus::Loading),
             current_hotkey: Arc::new(std::sync::Mutex::new(hotkey)),
         }
     }
+
+    fn sidecar_status(&self) -> SidecarStatus {
+        self.sidecar
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn sidecar_is_loading(&self) -> bool {
+        matches!(self.sidecar_status(), SidecarStatus::Loading)
+    }
+}
+
+pub(crate) fn set_sidecar_status(app_handle: &tauri::AppHandle, status: SidecarStatus) {
+    if let Some(state) = app_handle.try_state::<AppState>() {
+        *state.sidecar.lock().unwrap_or_else(|e| e.into_inner()) = status.clone();
+    }
+    let _ = app_handle.emit("sidecar-status", status);
 }
 
 #[tauri::command]
-async fn get_sidecar_ready(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let sidecar_ready = state.sidecar_ready.lock().await;
-    Ok(*sidecar_ready)
+fn get_sidecar_status(state: tauri::State<'_, AppState>) -> SidecarStatus {
+    state.sidecar_status()
 }
 
 #[tauri::command]
@@ -251,44 +276,12 @@ async fn set_hotkey(
 async fn test_sidecar(app_handle: tauri::AppHandle) -> Result<String, String> {
     println!("[TEST] Testing sidecar with sample audio...");
 
-    // Create a simple test - just check if sidecar responds
-    // We'll create a tiny silent WAV file for testing
-    let test_path_buf = std::env::temp_dir().join("saytype_test.wav");
-    let test_path = test_path_buf.to_str().ok_or("Invalid temp path")?;
+    let silence =
+        audio::TempWav::create(std::iter::repeat_n(0, audio::TARGET_SAMPLE_RATE as usize))?;
 
-    // Create a minimal WAV file (silent, 1 second)
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 16000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-
-    let mut writer = hound::WavWriter::create(test_path, spec)
-        .map_err(|e| format!("Failed to create test WAV: {}", e))?;
-
-    // Write 1 second of silence
-    for _ in 0..16000 {
-        writer
-            .write_sample(0i16)
-            .map_err(|e| format!("Failed to write sample: {}", e))?;
-    }
-    writer
-        .finalize()
-        .map_err(|e| format!("Failed to finalize WAV: {}", e))?;
-
-    println!("[TEST] Created test WAV at {}", test_path);
-
-    // Try to transcribe
-    match transcriber::transcribe(&app_handle, test_path).await {
-        Ok(text) => {
-            let _ = std::fs::remove_file(test_path);
-            Ok(format!("Sidecar working! Got: '{}'", text))
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(test_path);
-            Err(format!("Sidecar error: {}", e))
-        }
+    match transcriber::transcribe(&app_handle, &silence.path()).await {
+        Ok(text) => Ok(format!("Sidecar working! Got: '{}'", text)),
+        Err(e) => Err(format!("Sidecar error: {}", e)),
     }
 }
 
@@ -335,8 +328,10 @@ async fn set_preview_style(style: config::PreviewStyle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn test_remote_connection(server_url: String) -> Result<bool, String> {
-    remote::check_health(&server_url).await
+async fn test_remote_connection(server_url: String) -> Result<String, String> {
+    wyoming::describe(&server_url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -379,7 +374,9 @@ pub fn run() {
             if is_e2e {
                 // Skipped: a status item needs a GUI session the runner may not have.
             } else if is_server_only {
-                let port = app_config.server_port.unwrap_or(8765);
+                let port = app_config
+                    .server_port
+                    .unwrap_or(config::DEFAULT_SERVER_PORT);
                 tray::setup_tray_with_tooltip(&app_handle, &format!("Saytype - Server :{}", port))?;
             } else {
                 tray::setup_tray(&app_handle)?;
@@ -388,6 +385,11 @@ pub fn run() {
             // Open settings window on launch
             if !is_e2e {
                 tray::show_settings(&app_handle);
+            }
+
+            #[cfg(target_os = "macos")]
+            if let Err(e) = app_nap::disable_app_nap() {
+                eprintln!("[APP_NAP] Warning: Failed to disable App Nap: {}", e);
             }
 
             if !is_server_only && !is_e2e {
@@ -400,12 +402,6 @@ pub fn run() {
                 if !text_insertion::check_accessibility_permission() {
                     println!("[HOTKEY] Accessibility permission not granted. Hotkey listener will not work.");
                     let _ = app_handle.emit("permission-required", ());
-                }
-
-                // Disable App Nap to ensure event delivery when backgrounded (macOS only)
-                #[cfg(target_os = "macos")]
-                if let Err(e) = app_nap::disable_app_nap() {
-                    eprintln!("[APP_NAP] Warning: Failed to disable App Nap: {}", e);
                 }
 
                 // Set up event tap on main run loop (no separate thread needed)
@@ -423,14 +419,17 @@ pub fn run() {
 
             updater::start(&app_handle);
 
-            // Initialize transcription backend (local sidecar, remote server, or HTTP server)
+            // Initialize transcription backend (local sidecar, remote server, or serving the network)
             let handle_clone = app_handle.clone();
             let e2e_audio = e2e::audio_path();
             tauri::async_runtime::spawn(async move {
                 println!("[TRANSCRIBER] Initializing transcription backend...");
                 if let Err(e) = transcriber::initialize(&handle_clone).await {
                     eprintln!("[TRANSCRIBER] Failed to initialize: {}", e);
-                    let _ = handle_clone.emit("sidecar-error", e.clone());
+                    set_sidecar_status(
+                        &handle_clone,
+                        SidecarStatus::Failed { error: e.clone() },
+                    );
                     if e2e_audio.is_some() {
                         eprintln!("[E2E] FAIL: backend init error: {}", e);
                         e2e::finish(1);
@@ -455,7 +454,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_sidecar_ready,
+            get_sidecar_status,
             check_permissions,
             request_microphone_permission,
             open_privacy_settings,
