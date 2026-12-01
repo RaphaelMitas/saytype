@@ -26,7 +26,7 @@ pub fn disable_app_nap() -> Result<(), String> {
         }
 
         let ns_string_class = AnyClass::get(c"NSString").ok_or("NSString class not found")?;
-        let reason_cstr = c"Listening for global hotkey events";
+        let reason_cstr = c"Listening for the hotkey and for network clients";
         let reason: *mut AnyObject = msg_send![ns_string_class,
             stringWithUTF8String: reason_cstr.as_ptr()];
 
@@ -44,7 +44,7 @@ pub fn disable_app_nap() -> Result<(), String> {
         ACTIVITY_TOKEN
             .set(ActivityTokenWrapper(activity))
             .map_err(|_| "Activity already set")?;
-        println!("[APP_NAP] Disabled App Nap for hotkey listening");
+        println!("[APP_NAP] Disabled App Nap");
         Ok(())
     }
 }

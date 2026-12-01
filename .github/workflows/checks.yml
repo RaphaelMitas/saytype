@@ -122,7 +122,7 @@ jobs:
         uses: ./.github/actions/build-macos
 
       # Runs the frozen binary in all three modes the Rust side speaks:
-      # --transcribe, stdin/stdout IPC, and --http. PyInstaller breakage
+      # --transcribe, stdin/stdout IPC, and --train. PyInstaller breakage
       # (missing hidden imports, missing MLX data files) only shows up here.
       - name: E2E — sidecar protocol and transcription
         timeout-minutes: 25
@@ -135,6 +135,12 @@ jobs:
       - name: E2E — bundled app transcribes fixture
         timeout-minutes: 25
         run: ./tests/e2e/app_e2e.sh
+
+      - name: E2E — bundled app serves Wyoming
+        timeout-minutes: 25
+        run: |
+          python3 -m pip install wyoming
+          python3 tests/e2e/wyoming_e2e.py
 
   python:
     name: Python
@@ -153,7 +159,7 @@ jobs:
           python3 -m venv .venv
           source .venv/bin/activate
           pip install --upgrade pip
-          pip install ruff pyright -r sidecar/requirements.txt
+          pip install ruff pyright wyoming -r sidecar/requirements.txt
 
       - name: Lint check
         run: |

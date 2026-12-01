@@ -33,7 +33,7 @@ Push-to-talk dictation for macOS. Hold a key, talk, let go, and the text lands a
 
 **Shows you what it heard.** A small panel at the bottom of the screen previews the transcript while you hold the key.
 
-**Runs one Mac as a server.** Put a Mac in Server mode and other machines on your network send their audio to it. That includes Windows PCs, which run Saytype as a client.
+**Runs one Mac as a server.** Put a Mac in Server mode and other machines on your network send their audio to it. That includes Windows PCs, which run Saytype as a client, and Home Assistant, which gets the model trained on your words as its speech-to-text engine.
 
 It also updates itself in the background and installs the update when you restart or quit.
 
@@ -51,7 +51,7 @@ Requires an Apple Silicon Mac on macOS 11 or later. Post-processing needs macOS 
 
 ### Windows
 
-Download the `.msi` or setup `.exe` from [GitHub Releases](https://github.com/RaphaelMitas/saytype/releases). Windows has no local model, so it needs a Mac running Saytype in Server mode. Enter that Mac's URL on the Mode page.
+Download the `.msi` or setup `.exe` from [GitHub Releases](https://github.com/RaphaelMitas/saytype/releases). Windows has no local model, so it needs a Mac running Saytype in Server mode. Enter that Mac's address on the Mode page.
 
 ## Usage
 
@@ -61,6 +61,18 @@ Download the `.msi` or setup `.exe` from [GitHub Releases](https://github.com/Ra
 4. Release, and the text is pasted at your cursor. Your clipboard comes back afterwards.
 
 On first launch the model takes a moment to load. Saytype plays a sound when it's ready, and Settings shows the status.
+
+## Home Assistant
+
+A Mac in Server mode speaks the [Wyoming protocol](https://www.home-assistant.io/integrations/wyoming/), so Home Assistant can use it for speech-to-text in a voice assistant.
+
+1. On the Mac, pick Server on the Mode page and apply. The page shows the address to use, such as `192.168.1.100:8765`.
+2. In Home Assistant, add the Wyoming Protocol integration and enter that host and port.
+3. In your voice assistant's settings, choose saytype as the speech-to-text engine.
+
+If the macOS firewall is on, allow incoming connections for Saytype when it asks. The Mac has to be awake to answer. The port has no password, so keep it on a network you trust.
+
+Server and clients have to run the same major version. Saytype 2 clients can't talk to a Saytype 1 server, and the other way round.
 
 ## Building from source
 

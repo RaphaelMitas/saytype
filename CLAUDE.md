@@ -43,6 +43,14 @@ build still works and post-processing reports itself unsupported; CI sets
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+### Server mode
+
+A Mac in Server mode keeps the hotkey off and serves transcription on one TCP port (8765 by
+default) with the Wyoming protocol, the same protocol Home Assistant's Assist uses for
+speech-to-text. `wyoming.rs` in the Rust app owns that port and passes each utterance to the
+sidecar over the same stdin/stdout pipe Local mode uses. Saytype in Client mode (the only mode on
+Windows) and Home Assistant are both plain Wyoming clients of it.
+
 ### Three-Process Architecture
 
 1. **Tauri/Rust** (`src-tauri/src/`) - System integration layer
@@ -67,7 +75,8 @@ build still works and post-processing reports itself unsupported; CI sets
 |--------|---------------|
 | `lib.rs` | AppState, Tauri commands, app setup/builder |
 | `hotkey/` | Hotkey detection per platform, and the record → transcribe → paste pipeline in `recording.rs` |
-| `transcriber.rs` | Routes transcription to the local sidecar or a remote server |
+| `transcriber.rs` | Routes transcription to the local sidecar or a remote server, starts the listener in Server mode |
+| `wyoming.rs` | Wyoming protocol: the Server mode listener that Home Assistant and Saytype clients talk to, and the client |
 | `audio.rs` | CPAL audio capture, sample rate conversion |
 | `sidecar.rs` | Sidecar spawn, JSON IPC, cross-platform binary lookup |
 | `text_insertion/` | Clipboard save/restore and ⌘V per platform, permission checks |
@@ -83,7 +92,7 @@ Rust side uses `Arc<Mutex<T>>` for thread-safe shared state:
 ```rust
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    pub sidecar_ready: Arc<Mutex<bool>>,
+    pub sidecar_ready: AtomicBool,
 }
 ```
 
@@ -110,14 +119,15 @@ Sidecar binary naming follows Tauri convention: `transcribe-server-{arch}-apple-
 pnpm test           # Rust unit tests
 pnpm e2e:sidecar    # Sidecar E2E — needs sidecar/build.sh to have run
 pnpm e2e:app        # Bundled app E2E — needs pnpm tauri build to have run
+pnpm e2e:wyoming    # Server mode E2E — needs pnpm tauri build and pip install wyoming
 pnpm screenshots <dir>  # Settings screenshots against a mocked backend, as attached to each release
 ```
 
-Both E2E suites transcribe `tests/fixtures/hello.wav` (generated with macOS
+All E2E suites transcribe `tests/fixtures/hello.wav` (generated with macOS
 `say`) and assert the transcript, ignoring case and punctuation.
 
 - `tests/e2e/sidecar_e2e.py` runs the *frozen* sidecar binary in every mode
-  the Rust side speaks: `--transcribe`, stdin/stdout IPC, `--http`, and
+  the Rust side speaks: `--transcribe`, stdin/stdout IPC, and
   `--train` followed by IPC with `--vocab-dir`. This is where PyInstaller
   breakage surfaces.
 - `tests/test_tdt_loss.py` checks the training loss against brute force; run it
@@ -125,10 +135,13 @@ Both E2E suites transcribe `tests/fixtures/hello.wav` (generated with macOS
 - `tests/e2e/app_e2e.sh` runs the real bundled app via the headless harness in
   `src-tauri/src/e2e.rs`, covering sidecar lookup inside `Saytype.app`, spawn,
   the ready handshake, and the Rust ↔ Python round trip.
+- `tests/e2e/wyoming_e2e.py` runs the bundled app in Server mode and talks to it
+  with the `wyoming` Python library Home Assistant uses, over IPv4 and IPv6.
 
 The headless harness is driven by env vars — `SAYTYPE_E2E_AUDIO` enables it,
 `SAYTYPE_E2E_EXPECT` asserts the transcript, `SAYTYPE_E2E_MODE` pins local vs
-client vs server, `SAYTYPE_E2E_TIMEOUT_SECS` bounds the run.
+client vs server, `SAYTYPE_E2E_TIMEOUT_SECS` bounds the run. In server mode the
+harness transcribes nothing itself and serves until it is killed.
 
 Custom words train the decoder and joint on `say` speech of each word, cached
 per word under `vocab/cache`, and the serving sidecar swaps the resulting

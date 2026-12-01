@@ -140,8 +140,10 @@ pub struct Word {
     pub say_as: Option<String>,
 }
 
+pub const DEFAULT_SERVER_PORT: u16 = 8765;
+
 fn default_server_port() -> Option<u16> {
-    Some(8765)
+    Some(DEFAULT_SERVER_PORT)
 }
 
 pub fn data_dir() -> Result<PathBuf, String> {

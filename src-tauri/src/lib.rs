@@ -7,7 +7,6 @@ mod history;
 mod hotkey;
 mod post_processing;
 mod preview;
-mod remote;
 mod sidecar;
 mod storage;
 mod text_insertion;
@@ -15,7 +14,9 @@ mod transcriber;
 mod tray;
 mod updater;
 mod vocab;
+mod wyoming;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tokio::sync::Mutex;
@@ -24,7 +25,7 @@ pub use config::HotkeyConfig;
 
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    pub sidecar_ready: Arc<Mutex<bool>>,
+    pub sidecar_ready: AtomicBool,
     pub current_hotkey: Arc<std::sync::Mutex<HotkeyConfig>>,
 }
 
@@ -32,16 +33,24 @@ impl AppState {
     pub fn new(hotkey: HotkeyConfig) -> Self {
         Self {
             is_recording: Arc::new(Mutex::new(false)),
-            sidecar_ready: Arc::new(Mutex::new(false)),
+            sidecar_ready: AtomicBool::new(false),
             current_hotkey: Arc::new(std::sync::Mutex::new(hotkey)),
         }
     }
 }
 
+pub(crate) fn set_sidecar_ready(app_handle: &tauri::AppHandle, ready: bool) {
+    if let Some(state) = app_handle.try_state::<AppState>() {
+        state.sidecar_ready.store(ready, Ordering::SeqCst);
+    }
+    if ready {
+        let _ = app_handle.emit("sidecar-ready", ());
+    }
+}
+
 #[tauri::command]
 async fn get_sidecar_ready(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let sidecar_ready = state.sidecar_ready.lock().await;
-    Ok(*sidecar_ready)
+    Ok(state.sidecar_ready.load(Ordering::SeqCst))
 }
 
 #[tauri::command]
@@ -256,26 +265,10 @@ async fn test_sidecar(app_handle: tauri::AppHandle) -> Result<String, String> {
     let test_path_buf = std::env::temp_dir().join("saytype_test.wav");
     let test_path = test_path_buf.to_str().ok_or("Invalid temp path")?;
 
-    // Create a minimal WAV file (silent, 1 second)
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 16000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-
-    let mut writer = hound::WavWriter::create(test_path, spec)
-        .map_err(|e| format!("Failed to create test WAV: {}", e))?;
-
-    // Write 1 second of silence
-    for _ in 0..16000 {
-        writer
-            .write_sample(0i16)
-            .map_err(|e| format!("Failed to write sample: {}", e))?;
-    }
-    writer
-        .finalize()
-        .map_err(|e| format!("Failed to finalize WAV: {}", e))?;
+    audio::write_wav(
+        &test_path_buf,
+        std::iter::repeat_n(0, audio::TARGET_SAMPLE_RATE as usize),
+    )?;
 
     println!("[TEST] Created test WAV at {}", test_path);
 
@@ -335,8 +328,10 @@ async fn set_preview_style(style: config::PreviewStyle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn test_remote_connection(server_url: String) -> Result<bool, String> {
-    remote::check_health(&server_url).await
+async fn test_remote_connection(server_url: String) -> Result<String, String> {
+    wyoming::describe(&server_url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -379,7 +374,9 @@ pub fn run() {
             if is_e2e {
                 // Skipped: a status item needs a GUI session the runner may not have.
             } else if is_server_only {
-                let port = app_config.server_port.unwrap_or(8765);
+                let port = app_config
+                    .server_port
+                    .unwrap_or(config::DEFAULT_SERVER_PORT);
                 tray::setup_tray_with_tooltip(&app_handle, &format!("Saytype - Server :{}", port))?;
             } else {
                 tray::setup_tray(&app_handle)?;
@@ -388,6 +385,11 @@ pub fn run() {
             // Open settings window on launch
             if !is_e2e {
                 tray::show_settings(&app_handle);
+            }
+
+            #[cfg(target_os = "macos")]
+            if let Err(e) = app_nap::disable_app_nap() {
+                eprintln!("[APP_NAP] Warning: Failed to disable App Nap: {}", e);
             }
 
             if !is_server_only && !is_e2e {
@@ -400,12 +402,6 @@ pub fn run() {
                 if !text_insertion::check_accessibility_permission() {
                     println!("[HOTKEY] Accessibility permission not granted. Hotkey listener will not work.");
                     let _ = app_handle.emit("permission-required", ());
-                }
-
-                // Disable App Nap to ensure event delivery when backgrounded (macOS only)
-                #[cfg(target_os = "macos")]
-                if let Err(e) = app_nap::disable_app_nap() {
-                    eprintln!("[APP_NAP] Warning: Failed to disable App Nap: {}", e);
                 }
 
                 // Set up event tap on main run loop (no separate thread needed)
@@ -423,7 +419,7 @@ pub fn run() {
 
             updater::start(&app_handle);
 
-            // Initialize transcription backend (local sidecar, remote server, or HTTP server)
+            // Initialize transcription backend (local sidecar, remote server, or serving the network)
             let handle_clone = app_handle.clone();
             let e2e_audio = e2e::audio_path();
             tauri::async_runtime::spawn(async move {

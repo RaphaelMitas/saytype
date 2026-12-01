@@ -2,7 +2,8 @@
 //!
 //! When `SAYTYPE_E2E_AUDIO` points at a WAV file, the app skips the parts that
 //! need TCC permissions or a user (event tap, settings window), transcribes that
-//! file through the normal [`crate::transcriber`] path, and exits.
+//! file through the normal [`crate::transcriber`] path, and exits. In server mode it
+//! transcribes nothing itself: it serves until `tests/e2e/wyoming_e2e.py` kills it.
 //!
 //! This is the only way to exercise the real bundled app in a pipeline: it covers
 //! sidecar path resolution inside `Saytype.app`, process spawn, the ready
@@ -18,8 +19,8 @@
 //!   `SAYTYPE_E2E_AUDIO`         WAV to transcribe; presence enables the harness
 //!   `SAYTYPE_E2E_EXPECT`        optional expected transcript; mismatch exits 1
 //!   `SAYTYPE_E2E_MODE`          local | client | server; defaults to local.
-//!                               server transcribes through the app's own HTTP
-//!                               server; client needs `server_url` in the config.
+//!                               server only serves; client needs `server_url`
+//!                               in the config.
 //!   `SAYTYPE_E2E_TIMEOUT_SECS`  watchdog, default 900
 
 use std::sync::{Mutex, OnceLock};
@@ -35,7 +36,7 @@ const DEFAULT_TIMEOUT_SECS: u64 = 900;
 
 /// PIDs of transcribe-server children spawned during this run, so `finish` can
 /// guarantee cleanup even when the graceful path is unavailable (wedged sidecar,
-/// failed handshake, HTTP-mode child that no module tracks).
+/// failed handshake).
 static CHILD_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// The audio file to transcribe, if the harness is enabled.
@@ -145,7 +146,13 @@ pub(crate) fn finish(code: i32) -> ! {
 }
 
 /// Transcribes the configured file and exits with 0 on success, 1 on failure.
-pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) -> ! {
+/// Returns only in server mode, where the app keeps serving until it is killed.
+pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) {
+    if crate::config::load_config().mode == AppMode::ServerOnly {
+        println!("[E2E] Server mode: serving until killed");
+        return;
+    }
+
     println!("[E2E] Transcribing {}", audio_path);
 
     if !std::path::Path::new(audio_path).exists() {
@@ -153,19 +160,7 @@ pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) -> ! {
         finish(1);
     }
 
-    let config = crate::config::load_config();
-    let result = match config.mode {
-        // In server mode the app only serves HTTP, so drive it the way a client
-        // machine would; transcriber::transcribe would refuse ("recording
-        // disabled") without ever touching the running server.
-        AppMode::ServerOnly => {
-            let port = config.server_port.unwrap_or(8765);
-            let url = format!("http://127.0.0.1:{}", port);
-            println!("[E2E] Server mode: transcribing via {}", url);
-            crate::remote::transcribe(&url, audio_path).await
-        }
-        _ => crate::transcriber::transcribe(app_handle, audio_path).await,
-    };
+    let result = crate::transcriber::transcribe(app_handle, audio_path).await;
 
     let text = match result {
         Ok(text) => text,

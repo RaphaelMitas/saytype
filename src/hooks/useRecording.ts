@@ -17,25 +17,27 @@ export interface UseRecordingResult {
 }
 
 export function useRecording(): UseRecordingResult {
-  const [state, setState] = useState<RecordingState>("initializing");
+  const [ready, setReady] = useState(false);
+  const [activity, setActivity] = useState<Exclude<RecordingState, "initializing">>("idle");
   const [lastTranscription, setLastTranscription] = useState<Transcription | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
 
   // An earlier dictation can finish while the next one is already recording
-  const settle = () => setState((current) => (current === "recording" ? current : "idle"));
+  const settle = () => setActivity((current) => (current === "recording" ? current : "idle"));
 
   useEffect(() => {
     invoke<boolean>("get_sidecar_ready").then((ready) => {
-      if (ready) setState("idle");
+      if (ready) setReady(true);
     });
   }, []);
 
-  useTauriEvent("sidecar-ready", () => setState("idle"));
+  useTauriEvent("sidecar-loading", () => setReady(false));
+  useTauriEvent("sidecar-ready", () => setReady(true));
   useTauriEvent("recording-started", () => {
-    setState("recording");
+    setActivity("recording");
     setLastError(null);
   });
-  useTauriEvent("transcription-started", () => setState("processing"));
+  useTauriEvent("transcription-started", () => setActivity("processing"));
   useTauriEvent<Transcription>("transcription-complete", (transcription) => {
     settle();
     setLastTranscription(transcription);
@@ -45,12 +47,12 @@ export function useRecording(): UseRecordingResult {
     setLastError(error);
   });
   useTauriEvent<string>("sidecar-error", (error) => {
-    setState("idle");
+    setReady(true);
     setLastError(error);
   });
 
   return {
-    state,
+    state: ready || activity === "recording" ? activity : "initializing",
     lastTranscription,
     lastError,
   };

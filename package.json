@@ -15,6 +15,7 @@
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "e2e:sidecar": "python3 tests/e2e/sidecar_e2e.py \"src-tauri/binaries/transcribe-server-$(rustc -vV | sed -n 's/^host: //p')\"",
     "e2e:app": "./tests/e2e/app_e2e.sh",
+    "e2e:wyoming": "python3 tests/e2e/wyoming_e2e.py",
     "screenshots": "node scripts/screenshots/capture.ts"
   },
   "dependencies": {

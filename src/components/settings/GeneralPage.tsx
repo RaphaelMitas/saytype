@@ -83,7 +83,7 @@ export function GeneralPage({
         if (network.mode === "client_only") {
           return network.server_url
             ? { label: "Connecting to server…", dot: "bg-warning" }
-            : { label: "No server URL configured", dot: "bg-muted-foreground" };
+            : { label: "No server address configured", dot: "bg-muted-foreground" };
         }
         return { label: serverOnly ? "Starting server…" : "Loading model…", dot: "bg-warning" };
       case "recording":
@@ -111,7 +111,7 @@ export function GeneralPage({
         title="General"
         description={
           serverOnly ? (
-            "Serving transcription over HTTP. The hotkey is off."
+            "Serving transcription to Saytype clients and Home Assistant. The hotkey is off."
           ) : (
             <>
               Hold <Kbd>{hotkey}</Kbd> anywhere to dictate.
