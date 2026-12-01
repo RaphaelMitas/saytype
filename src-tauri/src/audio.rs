@@ -253,11 +253,6 @@ fn resample_audio(samples: &[f32], source_rate: u32, target_rate: u32) -> Result
     Ok(output)
 }
 
-pub fn wav_seconds(path: &std::path::Path) -> Option<f32> {
-    let reader = hound::WavReader::open(path).ok()?;
-    Some(reader.duration() as f32 / reader.spec().sample_rate as f32)
-}
-
 pub fn write_wav(
     path: impl AsRef<std::path::Path>,
     samples: impl IntoIterator<Item = i16>,
@@ -298,9 +293,10 @@ impl Drop for TempWav {
     }
 }
 
-pub fn read_wav(path: impl AsRef<std::path::Path>) -> Result<Vec<i16>, String> {
-    let mut reader =
-        hound::WavReader::open(path).map_err(|e| format!("Failed to read WAV file: {}", e))?;
+fn samples<R: std::io::Read>(
+    reader: Result<hound::WavReader<R>, hound::Error>,
+) -> Result<Vec<i16>, String> {
+    let mut reader = reader.map_err(|e| format!("Failed to read WAV audio: {}", e))?;
     if reader.spec() != WAV_SPEC {
         return Err(format!(
             "Expected 16 kHz, 16-bit, mono audio, got {:?}",
@@ -310,7 +306,19 @@ pub fn read_wav(path: impl AsRef<std::path::Path>) -> Result<Vec<i16>, String> {
     reader
         .samples()
         .collect::<Result<_, _>>()
-        .map_err(|e| format!("Failed to read WAV file: {}", e))
+        .map_err(|e| format!("Failed to read WAV audio: {}", e))
+}
+
+pub fn read_wav(path: impl AsRef<std::path::Path>) -> Result<Vec<i16>, String> {
+    samples(hound::WavReader::open(path))
+}
+
+pub fn decode_wav(wav: &[u8]) -> Result<Vec<i16>, String> {
+    samples(hound::WavReader::new(std::io::Cursor::new(wav)))
+}
+
+pub fn seconds(samples: &[i16]) -> f32 {
+    samples.len() as f32 / TARGET_SAMPLE_RATE as f32
 }
 
 // Global recorder using std Mutex for thread-safety

@@ -130,6 +130,11 @@ async def run(app: subprocess.Popen, fixture: Path, expected: str) -> None:
         raise TestFailure(f"info does not announce the shared store: {described.data}")
     print(f"  describe OK: {program.name} {program.version}")
 
+    assert_transcript(await transcribe("127.0.0.1", fixture), expected, "before history is on")
+    untouched = (await store("get-history")).data["value"]
+    if untouched["keep"] or untouched["entries"]:
+        raise TestFailure(f"the server kept history before anyone turned it on: {untouched}")
+
     await store("set-keep-history", keep=True)
     for host in ("127.0.0.1", "::1"):
         assert_transcript(await transcribe(host, fixture), expected, host)

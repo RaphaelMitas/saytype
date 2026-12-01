@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useStored } from "@/hooks/useStored";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import type { NetworkMode } from "@/lib/network";
 import {
@@ -67,7 +68,10 @@ function statusView(status: VocabStatus, words: WordView[], mode: NetworkMode): 
         ? {
             dot: "bg-muted-foreground",
             title: "No words yet",
-            detail: "Saytype learns each word on this Mac in about a minute.",
+            detail:
+              mode === "client_only"
+                ? "Your Saytype server learns each word in about a minute."
+                : "Saytype learns each word on this Mac in about a minute.",
           }
         : {
             dot: "bg-success",
@@ -325,30 +329,19 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
 }
 
 export function WordsPage({ mode }: { mode: NetworkMode }) {
-  const [words, setWords] = useState<WordView[] | null>(null);
+  const { value: words, setValue: setWords, unreachable } = useStored("words-changed", getWords);
   const [status, setStatus] = useState<VocabStatus>({ state: "idle" });
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [unreachable, setUnreachable] = useState<string | null>(null);
 
-  const reload = () => {
-    getWords()
-      .then((words) => {
-        setWords(words);
-        setUnreachable(null);
-      })
-      .catch((e) => setUnreachable(String(e)));
+  const refreshStatus = () => {
+    getVocabStatus().then(setStatus).catch(console.error);
   };
 
-  // Listening before the first fetch, so a run finishing in between isn't missed
-  useTauriEvent("words-changed", reload);
+  useTauriEvent("words-changed", refreshStatus);
   useTauriEvent<VocabStatus>("vocab-status", setStatus);
-
-  useEffect(reload, []);
-  useEffect(() => {
-    getVocabStatus().then(setStatus).catch(console.error);
-  }, []);
+  useEffect(refreshStatus, []);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -374,19 +367,14 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
   };
 
   const header = (
-    <PageHeader title="Words" description="Names and terms Saytype should spell your way." />
+    <PageHeader
+      title="Words"
+      description="Names and terms Saytype should spell your way."
+      error={unreachable}
+    />
   );
 
-  if (unreachable) {
-    return (
-      <>
-        {header}
-        <p className="text-sm text-destructive">{unreachable}</p>
-      </>
-    );
-  }
-
-  if (!words) return header;
+  if (unreachable || !words) return header;
 
   const learning = status.state === "waiting" || status.state === "training";
   const selectedWord = words.find((w) => w.word === selected);

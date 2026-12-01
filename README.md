@@ -74,7 +74,7 @@ If the macOS firewall is on, allow incoming connections for Saytype when it asks
 
 The server keeps no History until you turn it on, on its History page or from a client. Once on, it holds the last 50 things any device sent, Home Assistant included, with the audio. Any Saytype client on the network can read, play and correct them, and can change the server's Words.
 
-Server and clients have to run the same major version. Saytype 2 clients can't talk to a Saytype 1 server, and the other way round.
+Server and clients have to run the same major version. Saytype 2 clients can't talk to a Saytype 1 server, and the other way round. Sharing History and Words needs Saytype 2.1 or newer on the server. A client still dictates through a 2.0 server, but its History and Words pages ask you to update it.
 
 ## Building from source
 

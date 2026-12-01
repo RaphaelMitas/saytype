@@ -79,6 +79,12 @@ static TRAINER: Mutex<Trainer> = Mutex::new(Trainer {
 
 static RECORDING_EXAMPLE: AtomicBool = AtomicBool::new(false);
 
+static EDITING_EXAMPLES: Mutex<()> = Mutex::new(());
+
+fn lock_examples() -> MutexGuard<'static, ()> {
+    EDITING_EXAMPLES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn lock_trainer() -> MutexGuard<'static, Trainer> {
     TRAINER.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -481,6 +487,7 @@ pub fn add_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordVie
 
 /// Examples go with the word unless another listed word still uses them
 pub fn remove_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordView>, String> {
+    let _editing = lock_examples();
     let words = config::try_update(|config| {
         config.words.retain(|w| w.word != word);
         Ok(config.words.clone())
@@ -508,6 +515,14 @@ pub fn set_say_as(
         .filter(|s| !s.is_empty() && *s != word);
     if say_as.as_deref().is_some_and(|s| s.starts_with('-')) {
         return Err("A pronunciation can't start with a dash".to_string());
+    }
+    if say_as
+        .as_deref()
+        .is_some_and(|s| s.chars().count() > MAX_WORD_CHARS)
+    {
+        return Err(format!(
+            "A pronunciation can be at most {MAX_WORD_CHARS} characters"
+        ));
     }
     let edited = config::try_update(|config| {
         let entry = config
@@ -575,20 +590,25 @@ pub fn add_recorded_example(
     text: &str,
     recorded: &[u8],
 ) -> Result<Vec<WordView>, String> {
-    let audio = std::env::temp_dir().join(format!("saytype-example-{}.wav", storage::new_id()));
-    std::fs::write(&audio, recorded).map_err(|e| format!("Couldn't save the recording: {e}"))?;
-    let seconds = audio::wav_seconds(&audio).unwrap_or(0.0);
-    let fits = if seconds < 0.5 {
-        Err("That was too short. Try again and read the whole sentence.".to_string())
-    } else if seconds > MAX_EXAMPLE_SECONDS {
-        Err("That was too long. Keep examples to one short sentence.".to_string())
-    } else {
-        Ok(())
-    };
-    if let Err(e) = fits.and_then(|()| add_example(&vocab_dir()?, &audio, text, Source::Recorded)) {
-        let _ = std::fs::remove_file(&audio);
-        return Err(e);
+    let samples = audio::decode_wav(recorded)?;
+    if audio::seconds(&samples) < 0.5 {
+        return Err("That was too short. Try again and read the whole sentence.".to_string());
     }
+    if audio::seconds(&samples) > MAX_EXAMPLE_SECONDS {
+        return Err("That was too long. Keep examples to one short sentence.".to_string());
+    }
+    let _editing = lock_examples();
+    let words = config::load_config().words;
+    if !words.iter().any(|w| mentions(text, &w.word)) {
+        return Err("The word for this example is no longer in the list".to_string());
+    }
+    let recording = audio::TempWav::create(samples)?;
+    add_example(
+        &vocab_dir()?,
+        Path::new(&recording.path()),
+        text,
+        Source::Recorded,
+    )?;
     changed(app_handle);
     current_views()
 }
@@ -602,6 +622,7 @@ pub fn cancel_example_recording(app_handle: tauri::AppHandle) {
 }
 
 pub fn delete_example(app_handle: &tauri::AppHandle, id: &str) -> Result<Vec<WordView>, String> {
+    let _editing = lock_examples();
     let vocab = vocab_dir()?;
     let mut examples = read_examples(&vocab);
     let before = examples.len();
@@ -633,8 +654,8 @@ pub fn teach_from_history(
 ) -> Result<Taught, String> {
     // A word fixed twice in the draft only counts in the spelling the line ended up with
     let words: Vec<&String> = words.iter().filter(|w| mentions(text, w)).collect();
-    let copy = std::env::temp_dir().join(format!("saytype-example-{}.wav", storage::new_id()));
-    history::copy_recording(id, &copy)?;
+    let recording = audio::decode_wav(&history::recording(id)?)?;
+    let _editing = lock_examples();
     let added = config::try_update(|config| {
         let mut added = 0;
         for word in &words {
@@ -656,21 +677,17 @@ pub fn teach_from_history(
             }
         }
         Ok(added)
-    });
-    let added = match added {
-        Ok(added) => added,
-        Err(e) => {
-            let _ = std::fs::remove_file(&copy);
-            return Err(e);
-        }
-    };
+    })?;
 
-    let fits = audio::wav_seconds(&copy).is_some_and(|s| s <= MAX_EXAMPLE_SECONDS);
-    let example_saved = fits && !words.is_empty();
+    let example_saved = audio::seconds(&recording) <= MAX_EXAMPLE_SECONDS && !words.is_empty();
     if example_saved {
-        add_example(&vocab_dir()?, &copy, text, Source::History)?;
-    } else {
-        let _ = std::fs::remove_file(&copy);
+        let recording = audio::TempWav::create(recording)?;
+        add_example(
+            &vocab_dir()?,
+            Path::new(&recording.path()),
+            text,
+            Source::History,
+        )?;
     }
     if added > 0 || example_saved {
         changed(app_handle);
@@ -680,7 +697,7 @@ pub fn teach_from_history(
     Ok(Taught { example_saved })
 }
 
-/// Only Settings lets the user edit words, so closing it means the edits are done. Closing only
+/// Closing this Mac's Settings means its own edits are done. Closing only
 /// hides the window, so a recording the user walked away from has to be stopped here.
 pub fn settings_closed(app_handle: &tauri::AppHandle) {
     cancel_example_recording(app_handle.clone());

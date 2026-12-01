@@ -1,4 +1,6 @@
+use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -62,40 +64,35 @@ fn run(
     args: &Value,
     audio: Vec<u8>,
 ) -> Result<Reply, String> {
+    let text = |name| arg::<String>(args, name);
     match command {
         "get_history" => value(history::get()?),
         "set_keep_history" => value(history::set_keep(app_handle, arg(args, "keep")?)?),
-        "delete_history_entry" => value(history::delete(app_handle, &arg::<String>(args, "id")?)?),
+        "delete_history_entry" => value(history::delete(app_handle, &text("id")?)?),
         "clear_history" => value(history::clear_all(app_handle)?),
-        "history_audio" => recording(history::recording(&arg::<String>(args, "id")?)?),
+        "history_audio" => recording(history::recording(&text("id")?)?),
         "teach_from_history" => value(vocab::teach_from_history(
             app_handle,
-            &arg::<String>(args, "id")?,
-            &arg::<String>(args, "text")?,
+            &text("id")?,
+            &text("text")?,
             arg(args, "words")?,
         )?),
         "get_words" => value(vocab::get_words()?),
         "get_vocab_status" => value(vocab::get_vocab_status()),
-        "add_word" => value(vocab::add_word(app_handle, &arg::<String>(args, "word")?)?),
-        "remove_word" => value(vocab::remove_word(
-            app_handle,
-            &arg::<String>(args, "word")?,
-        )?),
+        "add_word" => value(vocab::add_word(app_handle, &text("word")?)?),
+        "remove_word" => value(vocab::remove_word(app_handle, &text("word")?)?),
         "set_say_as" => value(vocab::set_say_as(
             app_handle,
-            &arg::<String>(args, "word")?,
+            &text("word")?,
             arg(args, "say_as")?,
         )?),
         "add_example" => value(vocab::add_recorded_example(
             app_handle,
-            &arg::<String>(args, "text")?,
+            &text("text")?,
             &audio,
         )?),
-        "delete_example" => value(vocab::delete_example(
-            app_handle,
-            &arg::<String>(args, "id")?,
-        )?),
-        "example_audio" => recording(vocab::example_recording(&arg::<String>(args, "id")?)?),
+        "delete_example" => value(vocab::delete_example(app_handle, &text("id")?)?),
+        "example_audio" => recording(vocab::example_recording(&text("id")?)?),
         "retry_training" => {
             vocab::train_if_needed(app_handle);
             value(())
@@ -139,7 +136,13 @@ pub async fn play_audio(
     id: String,
 ) -> Result<(), String> {
     let reply = call(&app_handle, &command, json!({ "id": id }), Vec::new()).await?;
-    let playing = std::env::temp_dir().join("saytype_playback.wav");
-    std::fs::write(&playing, reply.audio).map_err(|e| format!("Couldn't play it: {e}"))?;
-    audio::play_file(&playing)
+    let samples = audio::decode_wav(&reply.audio)?;
+    let playing_for = Duration::from_secs_f32(audio::seconds(&samples) + 1.0);
+    let clip = audio::TempWav::create(samples)?;
+    audio::play_file(Path::new(&clip.path()))?;
+    std::thread::spawn(move || {
+        std::thread::sleep(playing_for);
+        drop(clip);
+    });
+    Ok(())
 }

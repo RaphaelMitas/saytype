@@ -1,15 +1,14 @@
 import { cn } from "cn";
 import { Play, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { PageHeader } from "@/components/settings/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { useStored } from "@/hooks/useStored";
 import {
   clearHistory,
   deleteHistoryEntry,
   getHistory,
-  type History,
   type HistoryEntry,
   playHistoryEntry,
   setKeepHistory,
@@ -216,7 +215,7 @@ function Row({
         <div className="flex items-center gap-2 rounded-lg bg-muted p-2.5">
           <span className="flex-1 text-xs text-muted-foreground">
             {learned.length > 0
-              ? `Saves this line and teaches ${learned.join(", ")} with your recording. Fix every wrong word first.`
+              ? `Saves this line and teaches ${learned.join(", ")} with this recording. Fix every wrong word first.`
               : "Saves the corrected line. Nothing is added to your words."}
           </span>
           <Button size="sm" disabled={saving} onClick={save}>
@@ -233,23 +232,10 @@ function Row({
 }
 
 export function HistoryPage({ mode }: { mode: NetworkMode }) {
-  const [history, setHistory] = useState<History | null>(null);
+  const { value: history, unreachable, reload } = useStored("history-changed", getHistory);
   // Per row, so starting a fix in one line keeps the unsaved fixes in another
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const [unreachable, setUnreachable] = useState<string | null>(null);
-
-  const reload = () => {
-    getHistory()
-      .then((history) => {
-        setHistory(history);
-        setUnreachable(null);
-      })
-      .catch((e) => setUnreachable(String(e)));
-  };
-
-  useTauriEvent("history-changed", reload);
-  useEffect(reload, []);
 
   const select = (entry: HistoryEntry, index: number, extend: boolean) => {
     setNotice(null);
@@ -271,7 +257,7 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
   };
 
   const run = (action: Promise<void>) => {
-    action.then(reload).catch(console.error);
+    action.then(reload).catch((e) => setNotice(String(e)));
   };
 
   const header = (
@@ -282,19 +268,11 @@ export function HistoryPage({ mode }: { mode: NetworkMode }) {
           ? "Recent dictations. Click a misheard word to teach it."
           : "What your Saytype server heard, from every device. Click a misheard word to teach it."
       }
+      error={unreachable}
     />
   );
 
-  if (unreachable) {
-    return (
-      <>
-        {header}
-        <p className="text-sm text-destructive">{unreachable}</p>
-      </>
-    );
-  }
-
-  if (!history) return header;
+  if (unreachable || !history) return header;
 
   if (!history.keep) {
     return (

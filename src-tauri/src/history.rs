@@ -32,7 +32,11 @@ pub struct History {
 }
 
 fn dir() -> Result<PathBuf, String> {
-    Ok(config::data_dir()?.join("history"))
+    let folder = match config::load_config().mode {
+        AppMode::ServerOnly => "server-history",
+        _ => "history",
+    };
+    Ok(config::data_dir()?.join(folder))
 }
 
 fn index(dir: &Path) -> PathBuf {
@@ -103,22 +107,13 @@ pub fn keep(app_handle: &tauri::AppHandle, audio: &Path, text: &str, sender: Opt
     }
 }
 
-/// Ids come from the frontend, so only ones in the index become paths
+/// Ids come from the frontend or the network, so only ones in the index become paths
 fn known_recording(dir: &Path, id: &str) -> Result<PathBuf, String> {
     if entries(dir).iter().any(|entry| entry.id == id) {
         Ok(audio_path(dir, id))
     } else {
         Err("That dictation is no longer in your history".to_string())
     }
-}
-
-/// Under the lock, so a dictation landing meanwhile can't evict the entry mid-copy
-pub fn copy_recording(id: &str, to: &Path) -> Result<(), String> {
-    let dir = dir()?;
-    let _guard = lock();
-    std::fs::copy(known_recording(&dir, id)?, to)
-        .map(|_| ())
-        .map_err(|e| format!("Couldn't copy the recording: {e}"))
 }
 
 pub fn set_text(id: &str, text: &str) -> Result<(), String> {

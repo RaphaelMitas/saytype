@@ -279,28 +279,39 @@ async fn respond(
     }
 }
 
+async fn send_change(
+    stream: &mut BufStream<TcpStream>,
+    event: &str,
+    payload: &Value,
+) -> std::io::Result<()> {
+    let change = Event::new(
+        "saytype-changed",
+        json!({ "event": event, "payload": payload }),
+    );
+    write_event(stream, &change).await
+}
+
 async fn forward_changes(stream: &mut BufStream<TcpStream>, server: &Server) {
     let mut changes = (server.changes)();
     loop {
-        tokio::select! {
+        let sent = tokio::select! {
             change = changes.recv() => match change {
-                Ok(change) => {
-                    let event = Event::new(
-                        "saytype-changed",
-                        json!({ "event": change.event, "payload": change.payload }),
-                    );
-                    if write_event(stream, &event).await.is_err() {
-                        return;
+                Ok(change) => send_change(stream, &change.event, &change.payload).await,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    match send_change(stream, "history-changed", &Value::Null).await {
+                        Ok(()) => send_change(stream, "words-changed", &Value::Null).await,
+                        failed => failed,
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => return,
             },
-            from_subscriber = read_event(stream) => {
-                if !matches!(from_subscriber, Ok(Some(_))) {
-                    return;
-                }
-            }
+            from_subscriber = read_event(stream) => match from_subscriber {
+                Ok(Some(_)) => Ok(()),
+                _ => return,
+            },
+        };
+        if sent.is_err() {
+            return;
         }
     }
 }
@@ -517,10 +528,12 @@ pub async fn describe(address: &str) -> Result<String, ClientError> {
 fn this_computer() -> String {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
-        std::process::Command::new("hostname")
-            .output()
+        std::env::var("COMPUTERNAME")
             .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .or_else(|| {
+                let named = std::process::Command::new("hostname").output().ok()?;
+                String::from_utf8(named.stdout).ok()
+            })
             .map(|name| name.trim().trim_end_matches(".local").to_string())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "A Saytype client".to_string())
@@ -578,25 +591,19 @@ pub async fn store(
     })
 }
 
-pub async fn follow_changes(address: &str, on_change: impl Fn(&str, Value)) -> ClientError {
-    let mut connection = match open_store(address).await {
-        Ok(connection) => connection,
-        Err(e) => return e,
-    };
-    if let Err(e) = connection
+pub async fn follow_changes(
+    address: &str,
+    on_change: impl Fn(&str, Value),
+) -> Result<std::convert::Infallible, ClientError> {
+    let mut connection = open_store(address).await?;
+    connection
         .send(&Event::new("saytype-subscribe", Value::Null))
-        .await
-    {
-        return e;
-    }
+        .await?;
     for missed_while_away in ["history-changed", "words-changed"] {
         on_change(missed_while_away, Value::Null);
     }
     loop {
-        let mut change = match connection.reply("saytype-changed").await {
-            Ok(change) => change,
-            Err(e) => return e,
-        };
+        let mut change = connection.reply("saytype-changed").await?;
         let event = change.data.get("event").and_then(Value::as_str);
         if let Some(event) = CHANGE_EVENTS
             .into_iter()
@@ -730,5 +737,25 @@ mod tests {
             }
         };
         assert_eq!(training, json!({ "state": "training" }));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_the_shared_store_is_refused_before_any_command() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufStream::new(stream);
+            while let Ok(Some(event)) = read_event(&mut stream).await {
+                assert_eq!(event.kind, "describe");
+                let saytype_2_0 = Event::new("info", json!({ "asr": [{ "name": "saytype" }] }));
+                write_event(&mut stream, &saytype_2_0).await.unwrap();
+            }
+        });
+
+        assert!(matches!(
+            store(&address, "get_words", Value::Null, Vec::new()).await,
+            Err(ClientError::NoSharedStore)
+        ));
     }
 }

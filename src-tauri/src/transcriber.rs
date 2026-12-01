@@ -10,10 +10,13 @@ fn follow_the_servers_store(app_handle: &tauri::AppHandle, server: &str) {
     let server = server.to_string();
     tauri::async_runtime::spawn(async move {
         loop {
-            let lost = wyoming::follow_changes(&server, |event, payload| {
+            let Err(lost) = wyoming::follow_changes(&server, |event, payload| {
                 let _ = app_handle.emit(event, payload);
             })
             .await;
+            for shown_from_the_server in ["history-changed", "words-changed"] {
+                let _ = app_handle.emit(shown_from_the_server, ());
+            }
             let retry_in = match lost {
                 ClientError::NoSharedStore | ClientError::NotSaytype2 => Duration::from_secs(60),
                 _ => Duration::from_secs(5),
@@ -39,18 +42,8 @@ pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Resu
     }
 }
 
-#[cfg(target_os = "macos")]
-fn stop_http_sidecar_left_by_saytype_1() {
-    let _ = std::process::Command::new("pkill")
-        .args(["-f", "transcribe-server.* --http"])
-        .status();
-}
-
 /// Initialize the transcription backend (local sidecar, remote server, or serving the network).
 pub async fn initialize(app_handle: &tauri::AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    stop_http_sidecar_left_by_saytype_1();
-
     let config = load_config();
     match config.mode {
         AppMode::Local => sidecar::start(app_handle).await,
