@@ -274,6 +274,30 @@ pub fn write_wav(
         .map_err(|e| format!("Failed to finalize WAV file: {}", e))
 }
 
+pub struct TempWav(std::path::PathBuf);
+
+impl TempWav {
+    pub fn create(samples: impl IntoIterator<Item = i16>) -> Result<Self, String> {
+        let wav = Self(std::env::temp_dir().join(format!(
+            "saytype_{}_{}.wav",
+            std::process::id(),
+            crate::storage::new_id()
+        )));
+        write_wav(&wav.0, samples)?;
+        Ok(wav)
+    }
+
+    pub fn path(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempWav {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 pub fn read_wav(path: &std::path::Path) -> Result<Vec<i16>, String> {
     let mut reader =
         hound::WavReader::open(path).map_err(|e| format!("Failed to read WAV file: {}", e))?;

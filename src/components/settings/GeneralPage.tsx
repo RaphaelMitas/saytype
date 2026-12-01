@@ -94,6 +94,9 @@ export function GeneralPage({
         if (network.mode === "client_only" && lastError) {
           return { label: "Not connected", dot: "bg-muted-foreground" };
         }
+        if (serverOnly && lastError) {
+          return { label: "Not serving", dot: "bg-muted-foreground" };
+        }
         return { label: "Ready", dot: "bg-success" };
     }
   })();

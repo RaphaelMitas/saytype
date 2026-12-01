@@ -1,9 +1,8 @@
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tokio::sync::Mutex;
 
 #[derive(Deserialize)]
@@ -24,7 +23,7 @@ struct SidecarProcess {
     stdout: BufReader<ChildStdout>,
 }
 
-static SIDECAR: LazyLock<Arc<Mutex<Option<SidecarProcess>>>> = LazyLock::new(Default::default);
+static SIDECAR: Mutex<Option<SidecarProcess>> = Mutex::const_new(None);
 
 pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     // Sidecar naming convention: name-target_triple (production) or just name (development)
@@ -80,10 +79,7 @@ pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::Path
 
 /// Reads the sidecar's startup handshake: `{"status": "loading"}` (optional)
 /// followed by `{"status": "ready"}`.
-fn wait_for_ready(
-    reader: &mut BufReader<ChildStdout>,
-    app_handle: &tauri::AppHandle,
-) -> Result<(), String> {
+fn wait_for_ready(reader: &mut BufReader<ChildStdout>) -> Result<(), String> {
     let mut line = String::new();
     reader
         .read_line(&mut line)
@@ -94,7 +90,6 @@ fn wait_for_ready(
 
     if response.status.as_deref() == Some("loading") {
         println!("[SIDECAR] Model is loading...");
-        let _ = app_handle.emit("sidecar-loading", ());
 
         line.clear();
         reader
@@ -120,7 +115,7 @@ fn reap(mut child: Child) {
 }
 
 fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
-    crate::set_sidecar_ready(app_handle, false);
+    crate::sidecar_loading(app_handle);
     let program = get_sidecar_path(app_handle)?;
 
     println!("[SIDECAR] Spawning: {:?}", program);
@@ -142,14 +137,14 @@ fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
         .ok_or_else(|| "Failed to open the sidecar's pipes".to_string())
         .and_then(|(stdin, stdout)| {
             let mut stdout = BufReader::new(stdout);
-            wait_for_ready(&mut stdout, app_handle)?;
+            wait_for_ready(&mut stdout)?;
             Ok((stdin, stdout))
         });
 
     match ready {
         Ok((stdin, stdout)) => {
             println!("Sidecar is ready");
-            crate::set_sidecar_ready(app_handle, true);
+            crate::sidecar_ready(app_handle);
             Ok(SidecarProcess {
                 child,
                 stdin,
@@ -164,13 +159,11 @@ fn load(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
 }
 
 fn reload(app_handle: &tauri::AppHandle) -> Result<SidecarProcess, String> {
-    load(app_handle).inspect_err(|e| {
-        let _ = app_handle.emit("sidecar-error", e);
-    })
+    load(app_handle).inspect_err(|e| crate::sidecar_failed(app_handle, e))
 }
 
 pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
-    let mut sidecar = Arc::clone(&SIDECAR).lock_owned().await;
+    let mut sidecar = SIDECAR.lock().await;
     let app_handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         *sidecar = Some(load(&app_handle)?);
@@ -208,8 +201,7 @@ pub fn shutdown() {
         }
     }
 
-    let _ = process.child.kill();
-    let _ = process.child.wait();
+    reap(process.child);
 }
 
 fn request(process: &mut SidecarProcess, audio_path: &str) -> Result<TranscribeResponse, String> {
@@ -230,7 +222,7 @@ fn request(process: &mut SidecarProcess, audio_path: &str) -> Result<TranscribeR
 }
 
 pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Result<String, String> {
-    let mut sidecar = Arc::clone(&SIDECAR).lock_owned().await;
+    let mut sidecar = SIDECAR.lock().await;
     let app_handle = app_handle.clone();
     let audio_path = audio_path.to_string();
     tauri::async_runtime::spawn_blocking(move || {

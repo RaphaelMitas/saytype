@@ -35,7 +35,7 @@ function parsePort(text: string): number | null {
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
 }
 
-// Keeps the URL and port whatever the mode, so switching back finds them again
+// Keeps the address and port whatever the mode, so switching back finds them again
 function toConfig(
   mode: NetworkMode,
   serverUrl: string,

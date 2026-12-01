@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use tauri::Emitter;
 
 use crate::config::{load_config, AppMode, DEFAULT_SERVER_PORT};
 use crate::wyoming::ClientError;
@@ -44,14 +43,14 @@ pub async fn initialize(app_handle: &tauri::AppHandle) -> Result<(), String> {
                 .clone()
                 .ok_or("No server address configured for client mode")?;
 
-            let _ = app_handle.emit("sidecar-loading", ());
+            crate::sidecar_loading(app_handle);
             println!("[TRANSCRIBER] Waiting for the server at {}...", server);
 
             for attempt in 1..=60 {
                 match wyoming::describe(&server).await {
                     Ok(found) => {
                         println!("[TRANSCRIBER] Connected to {}", found);
-                        crate::set_sidecar_ready(app_handle, true);
+                        crate::sidecar_ready(app_handle);
                         return Ok(());
                     }
                     Err(e @ ClientError::NotSaytype2) => return Err(e.to_string()),

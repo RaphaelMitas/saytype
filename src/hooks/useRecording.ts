@@ -32,7 +32,10 @@ export function useRecording(): UseRecordingResult {
   }, []);
 
   useTauriEvent("sidecar-loading", () => setReady(false));
-  useTauriEvent("sidecar-ready", () => setReady(true));
+  useTauriEvent("sidecar-ready", () => {
+    setReady(true);
+    setLastError(null);
+  });
   useTauriEvent("recording-started", () => {
     setActivity("recording");
     setLastError(null);

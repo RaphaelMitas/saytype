@@ -114,7 +114,7 @@ jobs:
           path: ~/.cache/huggingface
           key: ${{ runner.os }}-hf-parakeet-tdt-0.6b-v3
 
-      # Also runs both E2E suites: the sidecar is built once here (inside
+      # Also runs the E2E suites: the sidecar is built once here (inside
       # build-macos), so a separate E2E job would rebuild the identical
       # binary on a second runner and pin its own Python version that could
       # drift from the one the shipped binary is built with.

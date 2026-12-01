@@ -25,7 +25,7 @@ pub use config::HotkeyConfig;
 
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    pub sidecar_ready: AtomicBool,
+    pub sidecar_loading: AtomicBool,
     pub current_hotkey: Arc<std::sync::Mutex<HotkeyConfig>>,
 }
 
@@ -33,24 +33,36 @@ impl AppState {
     pub fn new(hotkey: HotkeyConfig) -> Self {
         Self {
             is_recording: Arc::new(Mutex::new(false)),
-            sidecar_ready: AtomicBool::new(false),
+            sidecar_loading: AtomicBool::new(true),
             current_hotkey: Arc::new(std::sync::Mutex::new(hotkey)),
         }
     }
 }
 
-pub(crate) fn set_sidecar_ready(app_handle: &tauri::AppHandle, ready: bool) {
+fn set_sidecar_loading(app_handle: &tauri::AppHandle, loading: bool) {
     if let Some(state) = app_handle.try_state::<AppState>() {
-        state.sidecar_ready.store(ready, Ordering::SeqCst);
+        state.sidecar_loading.store(loading, Ordering::SeqCst);
     }
-    if ready {
-        let _ = app_handle.emit("sidecar-ready", ());
-    }
+}
+
+pub(crate) fn sidecar_loading(app_handle: &tauri::AppHandle) {
+    set_sidecar_loading(app_handle, true);
+    let _ = app_handle.emit("sidecar-loading", ());
+}
+
+pub(crate) fn sidecar_ready(app_handle: &tauri::AppHandle) {
+    set_sidecar_loading(app_handle, false);
+    let _ = app_handle.emit("sidecar-ready", ());
+}
+
+pub(crate) fn sidecar_failed(app_handle: &tauri::AppHandle, error: &str) {
+    set_sidecar_loading(app_handle, false);
+    let _ = app_handle.emit("sidecar-error", error);
 }
 
 #[tauri::command]
 async fn get_sidecar_ready(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    Ok(state.sidecar_ready.load(Ordering::SeqCst))
+    Ok(!state.sidecar_loading.load(Ordering::SeqCst))
 }
 
 #[tauri::command]
@@ -260,28 +272,12 @@ async fn set_hotkey(
 async fn test_sidecar(app_handle: tauri::AppHandle) -> Result<String, String> {
     println!("[TEST] Testing sidecar with sample audio...");
 
-    // Create a simple test - just check if sidecar responds
-    // We'll create a tiny silent WAV file for testing
-    let test_path_buf = std::env::temp_dir().join("saytype_test.wav");
-    let test_path = test_path_buf.to_str().ok_or("Invalid temp path")?;
+    let silence =
+        audio::TempWav::create(std::iter::repeat_n(0, audio::TARGET_SAMPLE_RATE as usize))?;
 
-    audio::write_wav(
-        &test_path_buf,
-        std::iter::repeat_n(0, audio::TARGET_SAMPLE_RATE as usize),
-    )?;
-
-    println!("[TEST] Created test WAV at {}", test_path);
-
-    // Try to transcribe
-    match transcriber::transcribe(&app_handle, test_path).await {
-        Ok(text) => {
-            let _ = std::fs::remove_file(test_path);
-            Ok(format!("Sidecar working! Got: '{}'", text))
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(test_path);
-            Err(format!("Sidecar error: {}", e))
-        }
+    match transcriber::transcribe(&app_handle, &silence.path()).await {
+        Ok(text) => Ok(format!("Sidecar working! Got: '{}'", text)),
+        Err(e) => Err(format!("Sidecar error: {}", e)),
     }
 }
 
@@ -426,7 +422,7 @@ pub fn run() {
                 println!("[TRANSCRIBER] Initializing transcription backend...");
                 if let Err(e) = transcriber::initialize(&handle_clone).await {
                     eprintln!("[TRANSCRIBER] Failed to initialize: {}", e);
-                    let _ = handle_clone.emit("sidecar-error", e.clone());
+                    sidecar_failed(&handle_clone, &e);
                     if e2e_audio.is_some() {
                         eprintln!("[E2E] FAIL: backend init error: {}", e);
                         e2e::finish(1);

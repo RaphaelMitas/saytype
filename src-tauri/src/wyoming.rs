@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::net::{Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,15 +8,14 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use tokio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream,
 };
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::audio;
 use crate::config::DEFAULT_SERVER_PORT;
 
-const MAX_JSON_BYTES: usize = 64 * 1024;
+const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_UTTERANCE_SECONDS: usize = 30 * 60;
 const BYTES_PER_SAMPLE: usize = 2;
 const MAX_UTTERANCE_BYTES: usize =
@@ -87,10 +86,11 @@ async fn read_event<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Option<Ev
     if line.is_empty() {
         return Ok(None);
     }
+    if line.len() > MAX_JSON_BYTES {
+        return Err(ReadError::Malformed("Event header is too long".to_string()));
+    }
     if line.last() != Some(&b'\n') {
-        return Err(ReadError::Malformed(
-            "Event header is too long or cut off".to_string(),
-        ));
+        return Err(ReadError::Io(std::io::ErrorKind::UnexpectedEof.into()));
     }
     let header: Header = serde_json::from_slice(&line)
         .map_err(|e| ReadError::Malformed(format!("Event header is not valid: {e}")))?;
@@ -192,32 +192,12 @@ fn info() -> Event {
     )
 }
 
-struct TempWav(PathBuf);
-
-impl TempWav {
-    fn create(pcm: &[u8]) -> Result<Self, String> {
-        let wav = Self(std::env::temp_dir().join(format!(
-            "saytype_wyoming_{}_{}.wav",
-            std::process::id(),
-            crate::storage::new_id()
-        )));
-        let samples = pcm
-            .chunks_exact(BYTES_PER_SAMPLE)
-            .map(|sample| i16::from_le_bytes([sample[0], sample[1]]));
-        audio::write_wav(&wav.0, samples)?;
-        Ok(wav)
-    }
-}
-
-impl Drop for TempWav {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 async fn transcribe_pcm(pcm: &[u8], transcribe: &Transcribe) -> Result<String, String> {
-    let wav = TempWav::create(pcm)?;
-    transcribe(wav.0.to_string_lossy().into_owned()).await
+    let samples = pcm
+        .chunks_exact(BYTES_PER_SAMPLE)
+        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]));
+    let wav = audio::TempWav::create(samples)?;
+    transcribe(wav.path()).await
 }
 
 async fn respond(
@@ -255,25 +235,24 @@ async fn respond(
 }
 
 async fn serve_connection(stream: TcpStream, transcribe: Transcribe) {
-    let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(read);
+    let mut stream = BufStream::new(stream);
     let mut pcm = Vec::new();
     loop {
-        let reply = match read_event(&mut reader).await {
+        let reply = match read_event(&mut stream).await {
             Ok(Some(event)) => respond(event, &mut pcm, &transcribe).await,
             Ok(None) | Err(ReadError::Io(_)) => return,
             Err(ReadError::Malformed(reason)) => Err(reason),
         };
         match reply {
             Ok(Some(reply)) => {
-                if write_event(&mut write, &reply).await.is_err() {
+                if write_event(&mut stream, &reply).await.is_err() {
                     return;
                 }
             }
             Ok(None) => {}
             Err(reason) => {
                 let _ =
-                    write_event(&mut write, &Event::new("error", json!({ "text": reason }))).await;
+                    write_event(&mut stream, &Event::new("error", json!({ "text": reason }))).await;
                 return;
             }
         }
@@ -373,44 +352,27 @@ async fn connect(address: &str) -> Result<TcpStream, ClientError> {
     Err(ClientError::Unreachable(last_failure))
 }
 
-struct Connection {
-    reader: BufReader<OwnedReadHalf>,
-    writer: OwnedWriteHalf,
-    server: String,
-}
+struct Connection(BufStream<TcpStream>);
 
 impl Connection {
-    async fn open(address: &str) -> Result<Self, ClientError> {
-        let (read, writer) = connect(address).await?.into_split();
-        let mut connection = Self {
-            reader: BufReader::new(read),
-            writer,
-            server: String::new(),
-        };
+    async fn open(address: &str) -> Result<(Self, Event), ClientError> {
+        let mut connection = Self(BufStream::new(connect(address).await?));
         connection
             .send(&Event::new("describe", Value::Null))
             .await?;
         let info = connection.reply("info").await?;
-        let program = &info.data["asr"][0];
-        connection.server = format!(
-            "{} {}",
-            program["name"].as_str().unwrap_or("a Wyoming server"),
-            program["version"].as_str().unwrap_or_default()
-        )
-        .trim()
-        .to_string();
-        Ok(connection)
+        Ok((connection, info))
     }
 
     async fn send(&mut self, event: &Event) -> Result<(), ClientError> {
-        write_event(&mut self.writer, event)
+        write_event(&mut self.0, event)
             .await
             .map_err(|e| ClientError::Lost(e.to_string()))
     }
 
     async fn reply(&mut self, wanted: &str) -> Result<Event, ClientError> {
         loop {
-            match read_event(&mut self.reader).await {
+            match read_event(&mut self.0).await {
                 Ok(Some(event)) if event.kind == wanted => return Ok(event),
                 Ok(Some(event)) if event.kind == "error" => {
                     return Err(ClientError::Refused(event.text()))
@@ -437,7 +399,19 @@ impl Connection {
 }
 
 pub async fn describe(address: &str) -> Result<String, ClientError> {
-    Ok(Connection::open(address).await?.server)
+    let (_, info) = Connection::open(address).await?;
+    let program = info.data.get("asr").and_then(|programs| programs.get(0));
+    let field = |name| {
+        program
+            .and_then(|program| program.get(name))
+            .and_then(Value::as_str)
+    };
+    let server = format!(
+        "{} {}",
+        field("name").unwrap_or("a Wyoming server"),
+        field("version").unwrap_or_default()
+    );
+    Ok(server.trim().to_string())
 }
 
 pub async fn transcribe(address: &str, audio_path: &str) -> Result<String, ClientError> {
@@ -446,7 +420,7 @@ pub async fn transcribe(address: &str, audio_path: &str) -> Result<String, Clien
         .into_iter()
         .flat_map(i16::to_le_bytes)
         .collect();
-    let mut connection = Connection::open(address).await?;
+    let (mut connection, _) = Connection::open(address).await?;
     let uploaded = connection.upload(&pcm).await;
     let transcript = connection.reply("transcript").await?;
     uploaded?;
@@ -458,7 +432,7 @@ mod tests {
     use super::*;
 
     async fn read(bytes: &[u8]) -> Result<Option<Event>, ReadError> {
-        read_event(&mut BufReader::new(bytes)).await
+        read_event(&mut tokio::io::BufReader::new(bytes)).await
     }
 
     #[tokio::test]
@@ -500,13 +474,7 @@ mod tests {
 
     #[tokio::test]
     async fn client_gets_the_transcript_of_the_audio_it_sent() {
-        let samples: Vec<i16> = (0..20_000).map(|n| (n % 100) as i16).collect();
-        let recording = TempWav(std::env::temp_dir().join(format!(
-            "saytype_wyoming_test_{}_{}.wav",
-            std::process::id(),
-            crate::storage::new_id()
-        )));
-        audio::write_wav(&recording.0, samples.iter().copied()).unwrap();
+        let recording = audio::TempWav::create(vec![0; 20_000]).unwrap();
 
         let listener = listen(0).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -526,9 +494,7 @@ mod tests {
                 describe(&address).await.unwrap(),
                 format!("saytype {}", env!("CARGO_PKG_VERSION"))
             );
-            let transcript = transcribe(&address, &recording.0.to_string_lossy())
-                .await
-                .unwrap();
+            let transcript = transcribe(&address, &recording.path()).await.unwrap();
             assert_eq!(transcript, "20000 samples");
         }
     }

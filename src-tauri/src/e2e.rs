@@ -160,9 +160,7 @@ pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) {
         finish(1);
     }
 
-    let result = crate::transcriber::transcribe(app_handle, audio_path).await;
-
-    let text = match result {
+    let text = match crate::transcriber::transcribe(app_handle, audio_path).await {
         Ok(text) => text,
         Err(e) => {
             eprintln!("[E2E] FAIL: transcription error: {}", e);
