@@ -92,7 +92,7 @@ Rust side uses `Arc<Mutex<T>>` for thread-safe shared state:
 ```rust
 pub struct AppState {
     pub is_recording: Arc<Mutex<bool>>,
-    sidecar: Mutex<SidecarStatus>,
+    sidecar: std::sync::Mutex<SidecarStatus>,
 }
 ```
 
