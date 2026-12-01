@@ -191,9 +191,8 @@ fn info() -> Event {
 }
 
 async fn transcribe_pcm(pcm: &[u8], transcribe: &Transcribe) -> Result<String, String> {
-    let samples = pcm
-        .chunks_exact(BYTES_PER_SAMPLE)
-        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]));
+    let (samples, _) = pcm.as_chunks::<BYTES_PER_SAMPLE>();
+    let samples = samples.iter().copied().map(i16::from_le_bytes);
     let wav = audio::TempWav::create(samples)?;
     transcribe(wav.path()).await
 }
