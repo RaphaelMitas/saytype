@@ -51,6 +51,14 @@ speech-to-text. `wyoming.rs` in the Rust app owns that port and passes each utte
 sidecar over the same stdin/stdout pipe Local mode uses. Saytype in Client mode (the only mode on
 Windows) and Home Assistant are both plain Wyoming clients of it.
 
+The server also holds the only copy of History, Words, voice examples and the trained head. Every
+History and Words command goes through `store.rs`: it runs locally in Local and Server mode, and in
+Client mode it is sent to the server as a `saytype-<command>` event on the same port, answered with
+`saytype-result`. A client's History and Words pages therefore show and edit the server's data,
+and a client keeps no History of its own. Clients hold one `saytype-subscribe` connection open to
+hear about changes. Server mode keeps History only once it is turned on (`server_history`), with
+the sending device's name or address on each entry. Nothing on the port is authenticated.
+
 ### Three-Process Architecture
 
 1. **Tauri/Rust** (`src-tauri/src/`) - System integration layer
@@ -85,6 +93,7 @@ Windows) and Home Assistant are both plain Wyoming clients of it.
 | `updater.rs` | Background update check/download from GitHub releases, install on restart or quit |
 | `vocab.rs` | Custom words, the user's voice examples, background training via `transcribe-server --train` |
 | `history.rs` | Last 50 dictations with audio, the source of voice examples |
+| `store.rs` | The History and Words commands, run here or on the server, and change notifications |
 
 ### State Management
 
@@ -136,7 +145,9 @@ All E2E suites transcribe `tests/fixtures/hello.wav` (generated with macOS
   `src-tauri/src/e2e.rs`, covering sidecar lookup inside `Saytype.app`, spawn,
   the ready handshake, and the Rust ↔ Python round trip.
 - `tests/e2e/wyoming_e2e.py` runs the bundled app in Server mode and talks to it
-  with the `wyoming` Python library Home Assistant uses, over IPv4 and IPv6.
+  with the `wyoming` Python library Home Assistant uses, over IPv4 and IPv6, then
+  reads and edits History and Words through the `saytype-` events. It gives the
+  app a temporary home folder, so it never touches this machine's own data.
 
 The headless harness is driven by env vars — `SAYTYPE_E2E_AUDIO` enables it,
 `SAYTYPE_E2E_EXPECT` asserts the transcript, `SAYTYPE_E2E_MODE` pins local vs

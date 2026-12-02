@@ -21,7 +21,7 @@ const MODES: { value: NetworkMode; label: string; hint: string }[] = [
   {
     value: "client_only",
     label: "Client",
-    hint: "Audio is sent to another Saytype running in Server mode.",
+    hint: "Audio is sent to another Saytype running in Server mode. History and Words live there.",
   },
   {
     value: "server_only",

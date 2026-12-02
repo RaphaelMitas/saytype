@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 use crate::config::{self, AppMode, Word};
-use crate::{audio, e2e, history, sidecar, storage, AppState};
+use crate::{audio, e2e, history, sidecar, storage, store, AppState};
 
 const MAX_WORDS: usize = 50;
 const MAX_WORD_CHARS: usize = 50;
@@ -79,6 +79,12 @@ static TRAINER: Mutex<Trainer> = Mutex::new(Trainer {
 
 static RECORDING_EXAMPLE: AtomicBool = AtomicBool::new(false);
 
+static EDITING_EXAMPLES: Mutex<()> = Mutex::new(());
+
+fn lock_examples() -> MutexGuard<'static, ()> {
+    EDITING_EXAMPLES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn lock_trainer() -> MutexGuard<'static, Trainer> {
     TRAINER.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -119,7 +125,7 @@ fn read_examples(vocab: &Path) -> Vec<Example> {
     storage::read_json(&examples_index(vocab))
 }
 
-/// The audio of an example that is in the index; ids come from the frontend
+/// The audio of an example that is in the index; ids come from the frontend or the network
 fn known_example(vocab: &Path, id: &str) -> Result<PathBuf, String> {
     if read_examples(vocab).iter().any(|e| e.id == id) {
         Ok(example_audio(vocab, id))
@@ -227,13 +233,13 @@ fn clean_word(word: &str, words: &[Word]) -> Result<String, String> {
 
 /// The trained head lives where transcription runs, so a client has nothing to train
 fn available() -> bool {
-    config::load_config().mode != AppMode::ClientOnly && !e2e::is_enabled()
+    config::running_mode() != AppMode::ClientOnly && !e2e::is_enabled()
 }
 
 fn set_status(app_handle: &tauri::AppHandle, trainer: &mut Trainer, status: Status) {
     if trainer.status != status {
         trainer.status = status.clone();
-        let _ = app_handle.emit("vocab-status", status);
+        store::notify(app_handle, "vocab-status", status);
     }
 }
 
@@ -275,6 +281,7 @@ fn changed(app_handle: &tauri::AppHandle) {
     if !available() {
         return;
     }
+    store::notify(app_handle, "words-changed", ());
     let Ok(vocab) = vocab_dir() else {
         return;
     };
@@ -424,7 +431,7 @@ fn start(app_handle: &tauri::AppHandle, trainer: &mut Trainer, vocab: &Path) -> 
             }
         }
         drop(trainer);
-        let _ = handle.emit("words-changed", ());
+        store::notify(&handle, "words-changed", ());
     });
     Ok(())
 }
@@ -439,24 +446,25 @@ pub fn is_recording_example() -> bool {
     RECORDING_EXAMPLE.load(Ordering::SeqCst)
 }
 
-fn add_example(vocab: &Path, audio: &Path, text: &str, source: Source) -> Result<(), String> {
+fn add_example(samples: Vec<i16>, text: &str, source: Source) -> Result<(), String> {
+    let vocab = &vocab_dir()?;
     let example = Example {
         id: storage::new_id(),
         text: text.trim().to_string(),
         source,
     };
-    storage::move_file(audio, &example_audio(vocab, &example.id))?;
+    std::fs::create_dir_all(examples_dir(vocab))
+        .map_err(|e| format!("Couldn't save the example: {e}"))?;
+    audio::write_wav(example_audio(vocab, &example.id), samples)?;
     let mut examples = read_examples(vocab);
     examples.push(example);
     storage::write_json(&examples_index(vocab), &examples)
 }
 
-#[tauri::command]
 pub fn get_words() -> Result<Vec<WordView>, String> {
     current_views()
 }
 
-#[tauri::command]
 pub fn get_vocab_status() -> Status {
     let trainer = lock_trainer();
     let outdated = || {
@@ -470,20 +478,19 @@ pub fn get_vocab_status() -> Status {
     }
 }
 
-#[tauri::command]
-pub fn add_word(app_handle: tauri::AppHandle, word: String) -> Result<Vec<WordView>, String> {
+pub fn add_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordView>, String> {
     config::try_update(|config| {
-        let word = clean_word(&word, &config.words)?;
+        let word = clean_word(word, &config.words)?;
         config.words.push(Word { word, say_as: None });
         Ok(())
     })?;
-    changed(&app_handle);
+    changed(app_handle);
     current_views()
 }
 
 /// Examples go with the word unless another listed word still uses them
-#[tauri::command]
-pub fn remove_word(app_handle: tauri::AppHandle, word: String) -> Result<Vec<WordView>, String> {
+pub fn remove_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordView>, String> {
+    let _editing = lock_examples();
     let words = config::try_update(|config| {
         config.words.retain(|w| w.word != word);
         Ok(config.words.clone())
@@ -497,14 +504,13 @@ pub fn remove_word(app_handle: tauri::AppHandle, word: String) -> Result<Vec<Wor
     for example in gone {
         let _ = std::fs::remove_file(example_audio(&vocab, &example.id));
     }
-    changed(&app_handle);
+    changed(app_handle);
     current_views()
 }
 
-#[tauri::command]
 pub fn set_say_as(
-    app_handle: tauri::AppHandle,
-    word: String,
+    app_handle: &tauri::AppHandle,
+    word: &str,
     say_as: Option<String>,
 ) -> Result<Vec<WordView>, String> {
     let say_as = say_as
@@ -512,6 +518,14 @@ pub fn set_say_as(
         .filter(|s| !s.is_empty() && *s != word);
     if say_as.as_deref().is_some_and(|s| s.starts_with('-')) {
         return Err("A pronunciation can't start with a dash".to_string());
+    }
+    if say_as
+        .as_deref()
+        .is_some_and(|s| s.chars().count() > MAX_WORD_CHARS)
+    {
+        return Err(format!(
+            "A pronunciation can be at most {MAX_WORD_CHARS} characters"
+        ));
     }
     let edited = config::try_update(|config| {
         let entry = config
@@ -524,20 +538,13 @@ pub fn set_say_as(
         Ok(edited)
     })?;
     if edited {
-        changed(&app_handle);
+        changed(app_handle);
     }
     current_views()
 }
 
 #[tauri::command]
-pub fn speak_word(word: String) -> Result<(), String> {
-    let config = config::load_config();
-    let spoken = config
-        .words
-        .iter()
-        .find(|w| w.word == word)
-        .and_then(|w| w.say_as.clone())
-        .unwrap_or(word);
+pub fn speak_word(spoken: String) -> Result<(), String> {
     audio::speak(&spoken)
 }
 
@@ -564,22 +571,42 @@ fn stop_example_recording() -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub fn finish_example_recording(
+pub async fn finish_example_recording(
     app_handle: tauri::AppHandle,
     text: String,
-) -> Result<Vec<WordView>, String> {
+) -> Result<Value, String> {
     let audio = stop_example_recording()?;
-    let seconds = audio::wav_seconds(&audio).unwrap_or(0.0);
-    if seconds < 0.5 {
-        let _ = std::fs::remove_file(&audio);
+    let recorded = std::fs::read(&audio).map_err(|e| format!("Couldn't read the recording: {e}"));
+    let _ = std::fs::remove_file(&audio);
+    let saved = store::call(
+        &app_handle,
+        "add_example",
+        json!({ "text": text }),
+        recorded?,
+    )
+    .await?;
+    Ok(saved.value)
+}
+
+pub fn add_recorded_example(
+    app_handle: &tauri::AppHandle,
+    text: &str,
+    recorded: &[u8],
+) -> Result<Vec<WordView>, String> {
+    let samples = audio::decode_wav(recorded)?;
+    if audio::seconds(&samples) < 0.5 {
         return Err("That was too short. Try again and read the whole sentence.".to_string());
     }
-    if seconds > MAX_EXAMPLE_SECONDS {
-        let _ = std::fs::remove_file(&audio);
+    if audio::seconds(&samples) > MAX_EXAMPLE_SECONDS {
         return Err("That was too long. Keep examples to one short sentence.".to_string());
     }
-    add_example(&vocab_dir()?, &audio, &text, Source::Recorded)?;
-    changed(&app_handle);
+    let _editing = lock_examples();
+    let words = config::load_config().words;
+    if !words.iter().any(|w| mentions(text, &w.word)) {
+        return Err("The word for this example is no longer in the list".to_string());
+    }
+    add_example(samples, text, Source::Recorded)?;
+    changed(app_handle);
     current_views()
 }
 
@@ -591,8 +618,8 @@ pub fn cancel_example_recording(app_handle: tauri::AppHandle) {
     }
 }
 
-#[tauri::command]
-pub fn delete_example(app_handle: tauri::AppHandle, id: String) -> Result<Vec<WordView>, String> {
+pub fn delete_example(app_handle: &tauri::AppHandle, id: &str) -> Result<Vec<WordView>, String> {
+    let _editing = lock_examples();
     let vocab = vocab_dir()?;
     let mut examples = read_examples(&vocab);
     let before = examples.len();
@@ -601,14 +628,14 @@ pub fn delete_example(app_handle: tauri::AppHandle, id: String) -> Result<Vec<Wo
         return Err("That example no longer exists".to_string());
     }
     storage::write_json(&examples_index(&vocab), &examples)?;
-    let _ = std::fs::remove_file(example_audio(&vocab, &id));
-    changed(&app_handle);
+    let _ = std::fs::remove_file(example_audio(&vocab, id));
+    changed(app_handle);
     current_views()
 }
 
-#[tauri::command]
-pub fn play_example(id: String) -> Result<(), String> {
-    audio::play_file(&known_example(&vocab_dir()?, &id)?)
+pub fn example_recording(id: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(known_example(&vocab_dir()?, id)?)
+        .map_err(|e| format!("Couldn't read the example: {e}"))
 }
 
 #[derive(Serialize)]
@@ -616,17 +643,16 @@ pub struct Taught {
     example_saved: bool,
 }
 
-#[tauri::command]
 pub fn teach_from_history(
-    app_handle: tauri::AppHandle,
-    id: String,
-    text: String,
+    app_handle: &tauri::AppHandle,
+    id: &str,
+    text: &str,
     words: Vec<String>,
 ) -> Result<Taught, String> {
     // A word fixed twice in the draft only counts in the spelling the line ended up with
-    let words: Vec<&String> = words.iter().filter(|w| mentions(&text, w)).collect();
-    let copy = std::env::temp_dir().join(format!("saytype-example-{}.wav", storage::new_id()));
-    history::copy_recording(&id, &copy)?;
+    let words: Vec<&String> = words.iter().filter(|w| mentions(text, w)).collect();
+    let recording = audio::decode_wav(&history::recording(id)?)?;
+    let _editing = lock_examples();
     let added = config::try_update(|config| {
         let mut added = 0;
         for word in &words {
@@ -648,36 +674,21 @@ pub fn teach_from_history(
             }
         }
         Ok(added)
-    });
-    let added = match added {
-        Ok(added) => added,
-        Err(e) => {
-            let _ = std::fs::remove_file(&copy);
-            return Err(e);
-        }
-    };
+    })?;
 
-    let fits = audio::wav_seconds(&copy).is_some_and(|s| s <= MAX_EXAMPLE_SECONDS);
-    let example_saved = fits && !words.is_empty();
+    let example_saved = audio::seconds(&recording) <= MAX_EXAMPLE_SECONDS && !words.is_empty();
     if example_saved {
-        add_example(&vocab_dir()?, &copy, &text, Source::History)?;
-    } else {
-        let _ = std::fs::remove_file(&copy);
+        add_example(recording, text, Source::History)?;
     }
     if added > 0 || example_saved {
-        changed(&app_handle);
+        changed(app_handle);
     }
-    history::set_text(&id, &text)?;
-    let _ = app_handle.emit("history-changed", ());
+    history::set_text(id, text)?;
+    store::notify(app_handle, "history-changed", ());
     Ok(Taught { example_saved })
 }
 
-#[tauri::command]
-pub fn retry_training(app_handle: tauri::AppHandle) {
-    train_if_needed(&app_handle);
-}
-
-/// Only Settings lets the user edit words, so closing it means the edits are done. Closing only
+/// Closing this Mac's Settings means its own edits are done. Closing only
 /// hides the window, so a recording the user walked away from has to be stopped here.
 pub fn settings_closed(app_handle: &tauri::AppHandle) {
     cancel_example_recording(app_handle.clone());

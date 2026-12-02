@@ -149,7 +149,7 @@ pub(crate) fn finish(code: i32) -> ! {
 /// Transcribes the configured file and exits with 0 on success, 1 on failure.
 /// Returns only in server mode, where the app keeps serving until it is killed.
 pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) {
-    if crate::config::load_config().mode == AppMode::ServerOnly {
+    if crate::config::running_mode() == AppMode::ServerOnly {
         println!("[E2E] Server mode: serving until killed");
         return;
     }

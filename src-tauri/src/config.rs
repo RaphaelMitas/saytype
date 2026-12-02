@@ -131,6 +131,16 @@ pub struct AppConfig {
     /// Negative so configs from before History existed, and fresh installs, keep it on
     #[serde(default)]
     pub history_off: bool,
+    #[serde(default)]
+    pub server_history: bool,
+}
+
+impl AppConfig {
+    pub fn server_address(&self) -> Result<&str, String> {
+        self.server_url
+            .as_deref()
+            .ok_or_else(|| "No server address configured".to_string())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +203,11 @@ pub fn load_config() -> AppConfig {
     }
     println!("[CONFIG] Using default config");
     crate::e2e::apply_mode_override(AppConfig::default())
+}
+
+pub fn running_mode() -> AppMode {
+    static AT_LAUNCH: std::sync::OnceLock<AppMode> = std::sync::OnceLock::new();
+    *AT_LAUNCH.get_or_init(|| load_config().mode)
 }
 
 fn save_config(config: &AppConfig) -> Result<(), String> {

@@ -18,8 +18,9 @@ const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 mockWindows("settings");
 
 mockIPC(
-  (cmd) => {
-    switch (cmd) {
+  (cmd, payload) => {
+    const command = cmd === "store" && payload && "command" in payload ? payload.command : cmd;
+    switch (command) {
       case "get_platform":
         return "macos" satisfies Platform;
       case "check_permissions":
@@ -67,17 +68,25 @@ mockIPC(
               id: "1",
               at_ms: minutesAgo(2),
               text: "The Flatspy app needs a new onboarding screen.",
+              sender: null,
             },
             {
               id: "2",
               at_ms: minutesAgo(14),
               text: "Can you check whether stateype still works in client mode?",
+              sender: null,
             },
-            { id: "3", at_ms: minutesAgo(65), text: "Send me the Kubernetes logs by Friday." },
+            {
+              id: "3",
+              at_ms: minutesAgo(65),
+              text: "Send me the Kubernetes logs by Friday.",
+              sender: null,
+            },
             {
               id: "4",
               at_ms: minutesAgo(70),
               text: "Run pnpm install before you start the dev server.",
+              sender: null,
             },
           ],
         } satisfies History;

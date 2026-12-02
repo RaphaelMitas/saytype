@@ -128,7 +128,7 @@ fn on_hotkey_released(app_handle: &tauri::AppHandle) {
                         preview::finish(&handle, preview_session, Outcome::Failed(e));
                     }
                     // Raw, because a rewritten line no longer matches the recording History teaches from
-                    history::keep(&handle, std::path::Path::new(&audio_path), &raw);
+                    history::keep(&handle, std::path::Path::new(&audio_path), &raw, None);
                 } else {
                     println!("[DEBUG] Transcription was empty");
                     preview::finish(&handle, preview_session, Outcome::Empty);

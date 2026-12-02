@@ -1,9 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
+import { playAudio, store } from "@/lib/store";
 
 export interface HistoryEntry {
   id: string;
   at_ms: number;
   text: string;
+  sender: string | null;
 }
 
 export interface History {
@@ -12,23 +13,23 @@ export interface History {
 }
 
 export async function getHistory(): Promise<History> {
-  return await invoke("get_history");
+  return await store("get_history");
 }
 
 export async function setKeepHistory(keep: boolean): Promise<void> {
-  await invoke("set_keep_history", { keep });
+  await store("set_keep_history", { keep });
 }
 
 export async function deleteHistoryEntry(id: string): Promise<void> {
-  await invoke("delete_history_entry", { id });
+  await store("delete_history_entry", { id });
 }
 
 export async function clearHistory(): Promise<void> {
-  await invoke("clear_history");
+  await store("clear_history");
 }
 
 export async function playHistoryEntry(id: string): Promise<void> {
-  await invoke("play_history_entry", { id });
+  await playAudio("history_audio", id);
 }
 
 export async function teachFromHistory(
@@ -36,5 +37,5 @@ export async function teachFromHistory(
   text: string,
   words: string[],
 ): Promise<{ example_saved: boolean }> {
-  return await invoke("teach_from_history", { id, text, words });
+  return await store("teach_from_history", { id, text, words });
 }

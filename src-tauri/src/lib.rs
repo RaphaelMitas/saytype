@@ -9,6 +9,7 @@ mod post_processing;
 mod preview;
 mod sidecar;
 mod storage;
+mod store;
 mod text_insertion;
 mod transcriber;
 mod tray;
@@ -361,7 +362,7 @@ pub fn run() {
 
             let app_handle = app.handle().clone();
             let app_config = config::load_config();
-            let is_server_only = app_config.mode == config::AppMode::ServerOnly;
+            let is_server_only = config::running_mode() == config::AppMode::ServerOnly;
             // Headless CI run: no permissions, no window, no user to drive it.
             let is_e2e = e2e::is_enabled();
 
@@ -481,24 +482,12 @@ pub fn run() {
             get_update_status,
             check_for_updates,
             install_update,
-            vocab::get_words,
-            vocab::get_vocab_status,
-            vocab::add_word,
-            vocab::remove_word,
-            vocab::set_say_as,
             vocab::speak_word,
             vocab::start_example_recording,
             vocab::finish_example_recording,
             vocab::cancel_example_recording,
-            vocab::delete_example,
-            vocab::play_example,
-            vocab::teach_from_history,
-            vocab::retry_training,
-            history::get_history,
-            history::set_keep_history,
-            history::delete_history_entry,
-            history::clear_history,
-            history::play_history_entry,
+            store::store,
+            store::play_audio,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { playAudio, store } from "@/lib/store";
 
 export interface Example {
   id: string;
@@ -33,27 +34,27 @@ export function examplePrompt(word: string, attempt: number): string {
 }
 
 export async function getWords(): Promise<WordView[]> {
-  return await invoke("get_words");
+  return await store("get_words");
 }
 
 export async function getVocabStatus(): Promise<VocabStatus> {
-  return await invoke("get_vocab_status");
+  return await store("get_vocab_status");
 }
 
 export async function addWord(word: string): Promise<WordView[]> {
-  return await invoke("add_word", { word });
+  return await store("add_word", { word });
 }
 
 export async function removeWord(word: string): Promise<WordView[]> {
-  return await invoke("remove_word", { word });
+  return await store("remove_word", { word });
 }
 
 export async function setSayAs(word: string, sayAs: string | null): Promise<WordView[]> {
-  return await invoke("set_say_as", { word, sayAs });
+  return await store("set_say_as", { word, say_as: sayAs });
 }
 
-export async function speakWord(word: string): Promise<void> {
-  await invoke("speak_word", { word });
+export async function speakWord(word: WordView): Promise<void> {
+  await invoke("speak_word", { spoken: word.say_as ?? word.word });
 }
 
 export async function startExampleRecording(): Promise<void> {
@@ -69,13 +70,13 @@ export async function cancelExampleRecording(): Promise<void> {
 }
 
 export async function deleteExample(id: string): Promise<WordView[]> {
-  return await invoke("delete_example", { id });
+  return await store("delete_example", { id });
 }
 
 export async function playExample(id: string): Promise<void> {
-  await invoke("play_example", { id });
+  await playAudio("example_audio", id);
 }
 
 export async function retryTraining(): Promise<void> {
-  await invoke("retry_training");
+  await store("retry_training");
 }

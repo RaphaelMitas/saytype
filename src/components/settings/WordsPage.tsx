@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useStored } from "@/hooks/useStored";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import type { NetworkMode } from "@/lib/network";
 import {
@@ -35,7 +36,7 @@ interface CardView {
   retry?: boolean;
 }
 
-function statusView(status: VocabStatus, words: WordView[]): CardView {
+function statusView(status: VocabStatus, words: WordView[], mode: NetworkMode): CardView {
   const pending = words.filter((w) => !w.learned).length;
   const learning = pending === 1 ? "Learning 1 new word" : `Learning ${pending} new words`;
   switch (status.state) {
@@ -43,7 +44,10 @@ function statusView(status: VocabStatus, words: WordView[]): CardView {
       return {
         busy: true,
         title: "About to learn your changes",
-        detail: "Starts shortly, or right away when you close Settings.",
+        detail:
+          mode === "client_only"
+            ? "Starts on your server shortly."
+            : "Starts shortly, or right away when you close Settings.",
       };
     case "training":
       return {
@@ -64,7 +68,10 @@ function statusView(status: VocabStatus, words: WordView[]): CardView {
         ? {
             dot: "bg-muted-foreground",
             title: "No words yet",
-            detail: "Saytype learns each word on this Mac in about a minute.",
+            detail:
+              mode === "client_only"
+                ? "Your Saytype server learns each word in about a minute."
+                : "Saytype learns each word on this Mac in about a minute.",
           }
         : {
             dot: "bg-success",
@@ -259,7 +266,7 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
     <div ref={card} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex items-center gap-2">
         <span className="flex-1 font-semibold">{word.word}</span>
-        <Button variant="ghost" size="sm" onClick={() => speakWord(word.word).catch(report)}>
+        <Button variant="ghost" size="sm" onClick={() => speakWord(word).catch(report)}>
           <Volume2 />
           Hear it
         </Button>
@@ -322,26 +329,16 @@ function WordDetail({ word, onChange }: { word: WordView; onChange: (words: Word
 }
 
 export function WordsPage({ mode }: { mode: NetworkMode }) {
-  const [words, setWords] = useState<WordView[] | null>(null);
-  const [status, setStatus] = useState<VocabStatus>({ state: "idle" });
+  const stored = useStored("words-changed", getWords);
+  const training = useStored("words-changed", getVocabStatus);
+  const { value: words, setValue: setWords } = stored;
+  const { value: status, setValue: setStatus } = training;
+  const unreachable = stored.unreachable ?? training.unreachable;
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const client = mode === "client_only";
 
-  const reload = () => {
-    getWords().then(setWords).catch(console.error);
-  };
-
-  // Listening before the first fetch, so a run finishing in between isn't missed
-  useTauriEvent("words-changed", reload);
   useTauriEvent<VocabStatus>("vocab-status", setStatus);
-
-  useEffect(() => {
-    if (client) return;
-    getWords().then(setWords).catch(console.error);
-    getVocabStatus().then(setStatus).catch(console.error);
-  }, [client]);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -367,25 +364,14 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
   };
 
   const header = (
-    <PageHeader title="Words" description="Names and terms Saytype should spell your way." />
+    <PageHeader
+      title="Words"
+      description="Names and terms Saytype should spell your way."
+      error={unreachable}
+    />
   );
 
-  if (client) {
-    return (
-      <>
-        {header}
-        <StatusCard
-          view={{
-            dot: "bg-primary",
-            title: "Your server's words apply",
-            detail: "Transcription runs on your Saytype server, so words are added there.",
-          }}
-        />
-      </>
-    );
-  }
-
-  if (!words) return header;
+  if (unreachable || !words || !status) return header;
 
   const learning = status.state === "waiting" || status.state === "training";
   const selectedWord = words.find((w) => w.word === selected);
@@ -393,7 +379,7 @@ export function WordsPage({ mode }: { mode: NetworkMode }) {
   return (
     <>
       {header}
-      <StatusCard view={statusView(status, words)} />
+      <StatusCard view={statusView(status, words, mode)} />
 
       <form onSubmit={add} className="flex flex-col gap-1.5">
         <div className="flex gap-2">
