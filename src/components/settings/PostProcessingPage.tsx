@@ -110,7 +110,6 @@ export function PostProcessingPage() {
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
 
-  // Refreshes can resolve out of order, and only the latest one reflects the config
   const latest = useRef(0);
   const refresh = useCallback(() => {
     const request = ++latest.current;

@@ -20,7 +20,6 @@ pub fn new_id() -> String {
     )
 }
 
-/// A missing or unreadable file reads as empty, so a corrupt index never blocks the app
 pub fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path)
         .ok()
@@ -28,9 +27,7 @@ pub fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
         .unwrap_or_default()
 }
 
-/// Renamed into place, so a concurrent read never sees a half-written file
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    // Resolved, so the rename updates a symlink's target instead of replacing the link
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {parent:?}: {e}"))?;
@@ -44,7 +41,6 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| format!("Failed to write {path:?}: {e}"))
 }
 
-/// Falls back to copying when the temp dir sits on another volume
 pub fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create {parent:?}: {e}"))?;

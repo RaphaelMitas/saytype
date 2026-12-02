@@ -28,8 +28,6 @@ import threading
 import time
 from pathlib import Path
 
-# Guard before any `X | Y` annotation in a def is evaluated — on 3.9 (stock
-# macOS python3) those raise an opaque TypeError at import.
 if sys.version_info < (3, 10):
     sys.exit(f"sidecar_e2e.py needs Python >= 3.10, found {sys.version.split()[0]}")
 
@@ -37,9 +35,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "hello.wav"
 DEFAULT_EXPECT = "The quick brown fox jumps over the lazy dog."
 
-# Cold start downloads ~1.2GB of model weights from HuggingFace, then compiles
-# Metal kernels during warmup. Generous, because a timeout here is a CI failure
-# with a very unhelpful message.
 READY_TIMEOUT = 900.0
 TRANSCRIBE_TIMEOUT = 180.0
 TRAIN_TIMEOUT = 900.0
@@ -134,8 +129,6 @@ def test_cli_mode(binary: Path, fixture: Path, expected: str) -> None:
     if proc.returncode != 0:
         raise TestFailure(f"--transcribe exited {proc.returncode}\nstderr:\n{proc.stderr}")
 
-    # stdout must be pure JSON — the HuggingFace download banner goes to stderr,
-    # and anything leaking onto stdout would break the Rust IPC parser.
     try:
         result = json.loads(proc.stdout.strip())
     except json.JSONDecodeError as e:
@@ -161,9 +154,6 @@ def test_ipc_mode(binary: Path, fixture: Path, expected: str) -> None:
         stdout = LineReader(proc.stdout, "stdout")
         assert proc.stdin is not None
 
-        # sidecar.rs expects exactly this handshake: loading, then ready.
-        # READY_TIMEOUT even for the first line: PyInstaller onefile re-extracts
-        # the bundle and imports mlx before the sidecar prints anything.
         loading = next_json(stdout, READY_TIMEOUT)
         if loading.get("status") != "loading":
             raise TestFailure(f"expected status 'loading' first, got {loading}")
@@ -186,7 +176,6 @@ def test_ipc_mode(binary: Path, fixture: Path, expected: str) -> None:
             raise TestFailure(f"IPC transcribe failed: {result.get('error')}")
         assert_transcript(result.get("text", ""), expected, "IPC")
 
-        # An unknown command must be reported, not crash the process.
         proc.stdin.write(json.dumps({"command": "bogus"}) + "\n")
         proc.stdin.flush()
         unknown = next_json(stdout, 30.0)
@@ -211,7 +200,6 @@ def test_train_mode(binary: Path, fixture: Path, expected: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         vocab = Path(tmp)
         job = vocab / "job.json"
-        # The fixture stays held out, so the check below catches a head that hurts dictation
         example_text = "I use Saytype every day."
         example = vocab / "example.wav"
         subprocess.run(
@@ -265,7 +253,6 @@ def test_train_mode(binary: Path, fixture: Path, expected: str) -> None:
                 json.dumps({"command": "transcribe", "audio_path": str(fixture)}) + "\n"
             )
             serve.stdin.flush()
-            # A head that can't be loaded falls back to the base model, which transcribes fine
             stderr.wait_for("[VOCAB] Applied head", TRANSCRIBE_TIMEOUT)
             result = next_json(stdout, TRANSCRIBE_TIMEOUT)
             if not result.get("success"):

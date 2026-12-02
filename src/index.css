@@ -2,7 +2,6 @@
 
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
-/* shadcn components style Radix's data-orientation through these */
 @custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 
@@ -31,7 +30,6 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Light mode uses slate grays and blue to match the app icon */
 :root {
   --radius: 0.625rem;
   --background: #ffffff;

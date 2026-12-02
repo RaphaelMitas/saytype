@@ -28,7 +28,6 @@ struct SidecarProcess {
 static SIDECAR: Mutex<Option<SidecarProcess>> = Mutex::const_new(None);
 
 pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    // Sidecar naming convention: name-target_triple (production) or just name (development)
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let sidecar_name_full = "transcribe-server-aarch64-apple-darwin";
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
@@ -50,19 +49,16 @@ pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::Path
         .ok_or("No parent dir")?
         .to_path_buf();
 
-    // Try development path first (just the name, no arch suffix)
     let dev_path = exe_dir.join(sidecar_name_short);
     if dev_path.exists() {
         return Ok(dev_path);
     }
 
-    // Try production path (with arch suffix)
     let prod_path = exe_dir.join(sidecar_name_full);
     if prod_path.exists() {
         return Ok(prod_path);
     }
 
-    // Try resource directory
     let resource_dir = app_handle
         .path()
         .resource_dir()
@@ -79,8 +75,6 @@ pub fn get_sidecar_path(app_handle: &tauri::AppHandle) -> Result<std::path::Path
     ))
 }
 
-/// Reads the sidecar's startup handshake: `{"status": "loading"}` (optional)
-/// followed by `{"status": "ready"}`.
 fn wait_for_ready(reader: &mut BufReader<ChildStdout>) -> Result<(), String> {
     let mut line = String::new();
     reader
@@ -177,12 +171,6 @@ pub async fn start(app_handle: &tauri::AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Stops the sidecar, asking politely first. Safe to call when none is running.
-///
-/// Only try-locks: transcribe() holds the SIDECAR lock across a blocking read,
-/// so a wedged sidecar would deadlock any caller that waited for it — exactly
-/// the state the E2E watchdog calls this from. When the lock is contended the
-/// caller must clean up by PID instead (see e2e::finish).
 pub fn shutdown() {
     let Ok(mut sidecar) = SIDECAR.try_lock() else {
         return;
@@ -195,7 +183,6 @@ pub fn shutdown() {
     let _ = process.stdin.flush();
     drop(process.stdin);
 
-    // Poll briefly for a clean exit before resorting to SIGKILL.
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         match process.child.try_wait() {

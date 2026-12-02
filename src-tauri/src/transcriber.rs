@@ -26,7 +26,6 @@ fn follow_the_servers_store(app_handle: &tauri::AppHandle, server: &str) {
     });
 }
 
-/// Transcribe audio, routing to local sidecar or remote server by the mode the app started in.
 pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Result<String, String> {
     let config = load_config();
     match running_mode() {
@@ -42,7 +41,6 @@ pub async fn transcribe(app_handle: &tauri::AppHandle, audio_path: &str) -> Resu
     }
 }
 
-/// Initialize the transcription backend (local sidecar, remote server, or serving the network).
 pub async fn initialize(app_handle: &tauri::AppHandle) -> Result<(), String> {
     let config = load_config();
     match running_mode() {

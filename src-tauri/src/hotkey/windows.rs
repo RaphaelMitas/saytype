@@ -10,13 +10,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::recording::set_hotkey_held;
 use crate::AppState;
 
-// Track currently held keys (VK codes)
 lazy_static::lazy_static! {
     static ref HELD_KEYS: Mutex<HashSet<i64>> = Mutex::new(HashSet::new());
     static ref APP_HANDLE: Mutex<Option<tauri::AppHandle>> = Mutex::new(None);
 }
 
-/// Called when the hotkey changes; a hotkey still down gets released as usual
 pub fn clear_held_keys(app_handle: &tauri::AppHandle) {
     if let Ok(mut held) = HELD_KEYS.lock() {
         held.clear();
@@ -24,34 +22,25 @@ pub fn clear_held_keys(app_handle: &tauri::AppHandle) {
     set_hotkey_held(app_handle, false);
 }
 
-/// Set up a low-level keyboard hook and run its message pump on a dedicated thread.
-/// Returns immediately — the hook runs in the background.
 pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
     println!("[HOTKEY] Setting up Windows keyboard hook...");
 
-    // Store app handle for the hook callback
     {
         let mut handle = APP_HANDLE.lock().map_err(|e| e.to_string())?;
         *handle = Some(app_handle);
     }
 
-    // Low-level keyboard hook must be installed on a thread with a message pump
-    std::thread::spawn(|| {
-        unsafe {
-            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0);
-            match hook {
-                Ok(h) => {
-                    println!("[HOTKEY] Keyboard hook installed");
-                    // Run the message pump — this blocks
-                    let mut msg = MSG::default();
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                        // Dispatch not needed for low-level hooks, but pump must run
-                    }
-                    let _ = UnhookWindowsHookEx(h);
-                }
-                Err(e) => {
-                    eprintln!("[HOTKEY] Failed to install keyboard hook: {:?}", e);
-                }
+    std::thread::spawn(|| unsafe {
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0);
+        match hook {
+            Ok(h) => {
+                println!("[HOTKEY] Keyboard hook installed");
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                let _ = UnhookWindowsHookEx(h);
+            }
+            Err(e) => {
+                eprintln!("[HOTKEY] Failed to install keyboard hook: {:?}", e);
             }
         }
     });
@@ -60,7 +49,6 @@ pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Low-level keyboard hook callback
 unsafe extern "system" fn keyboard_hook_proc(
     n_code: i32,
     w_param: WPARAM,
@@ -71,7 +59,6 @@ unsafe extern "system" fn keyboard_hook_proc(
         let vk_code = kb_struct.vkCode as i64;
         let msg = w_param.0 as u32;
 
-        // Determine the actual side-specific VK code
         let vk_code = disambiguate_vk(vk_code, kb_struct);
 
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
@@ -86,34 +73,29 @@ unsafe extern "system" fn keyboard_hook_proc(
     CallNextHookEx(Some(HHOOK::default()), n_code, w_param, l_param)
 }
 
-/// Disambiguate generic VK_SHIFT/VK_CONTROL/VK_MENU into left/right variants
-/// using the scan code and extended-key flag from the hook struct.
 fn disambiguate_vk(vk_code: i64, kb: &KBDLLHOOKSTRUCT) -> i64 {
-    let extended = kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(1)); // LLKHF_EXTENDED
+    let extended = kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(1));
     match vk_code {
-        // VK_SHIFT → left or right based on scan code
         0x10 => {
             if kb.scanCode == 0x36 {
                 0xA1
             } else {
                 0xA0
-            } // VK_RSHIFT : VK_LSHIFT
+            }
         }
-        // VK_CONTROL → left or right based on extended flag
         0x11 => {
             if extended {
                 0xA3
             } else {
                 0xA2
-            } // VK_RCONTROL : VK_LCONTROL
+            }
         }
-        // VK_MENU → left or right based on extended flag
         0x12 => {
             if extended {
                 0xA5
             } else {
                 0xA4
-            } // VK_RMENU : VK_LMENU
+            }
         }
         other => other,
     }
@@ -138,7 +120,6 @@ fn check_hotkey_state() {
         Err(_) => return,
     };
 
-    // Get required keycodes from config
     let required_keycodes = match app_handle.try_state::<AppState>() {
         Some(state) => match state.current_hotkey.lock() {
             Ok(hotkey) => hotkey.required_keycodes(),

@@ -68,7 +68,6 @@ export function HotkeyPage({ platform, hotkey, onChange }: HotkeyPageProps) {
       );
     };
 
-    // Releasing any key saves the combo held so far
     const handleKeyUp = async (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();

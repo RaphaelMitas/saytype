@@ -4,7 +4,6 @@ import { useRefreshOnFocus } from "@/hooks/useRefreshOnFocus";
 
 export type Platform = "macos" | "windows" | "unknown";
 
-// "blocked": the app that launched Saytype can't grant microphone access
 export type MicPermission = "granted" | "denied" | "undetermined" | "blocked";
 
 export interface Permissions {
@@ -23,7 +22,6 @@ export async function openPrivacySettings(pane: PrivacyPane): Promise<void> {
   return await invoke("open_privacy_settings", { pane });
 }
 
-// Windows has no Accessibility or Input Monitoring gate, only the microphone
 export function missingPermissions(permissions: Permissions, platform: Platform): string[] {
   const missing: string[] = [];
   if (permissions.microphone !== "granted") missing.push("Microphone");

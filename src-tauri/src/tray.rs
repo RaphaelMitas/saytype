@@ -46,7 +46,6 @@ fn build_menu(app: &AppHandle, ready_version: Option<&str>) -> tauri::Result<Men
 fn setup_tray_inner(app: &AppHandle, tooltip: &str) -> Result<(), Box<dyn std::error::Error>> {
     let menu = build_menu(app, None)?;
 
-    // Create tray icon
     let tray = TrayIconBuilder::new()
         .icon(app.default_window_icon().unwrap().clone())
         .menu(&menu)
@@ -69,7 +68,6 @@ fn setup_tray_inner(app: &AppHandle, tooltip: &str) -> Result<(), Box<dyn std::e
         })
         .build(app)?;
 
-    // Store reference
     let mut tray_guard = TRAY_ICON.lock().unwrap();
     *tray_guard = Some(tray);
 
@@ -89,7 +87,6 @@ pub fn set_recording_state(app: &AppHandle, is_recording: bool) {
     if let Some(tray) = tray_icon() {
         refresh_icon(app, &tray);
 
-        // Update tooltip
         let tooltip = if is_recording {
             "Saytype - Recording..."
         } else {
@@ -99,7 +96,6 @@ pub fn set_recording_state(app: &AppHandle, is_recording: bool) {
     }
 }
 
-// Cloned out so no lock is held while tray calls wait on the main thread
 fn tray_icon() -> Option<TrayIcon> {
     TRAY_ICON.lock().unwrap().clone()
 }

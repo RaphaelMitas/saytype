@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# End-to-end test of the built Saytype.app.
-#
-# Runs the real bundled binary in headless E2E mode (see src-tauri/src/e2e.rs):
-# it skips the tray, window and hotkey setup, transcribes a fixture through the
-# normal transcriber path, and exits non-zero if the transcript is wrong.
-#
-# This covers what the sidecar-only tests cannot: sidecar lookup inside the
-# .app bundle, process spawn, the ready handshake, and the Rust <-> Python
-# round trip through production-built code.
-#
-# Usage: tests/e2e/app_e2e.sh [path-to-app-binary]
 
 set -euo pipefail
 
@@ -41,8 +30,6 @@ echo "App:     $APP_BIN"
 echo "Fixture: $FIXTURE"
 echo "Expect:  $EXPECT"
 
-# The app exits itself once the transcript is checked; the watchdog inside
-# e2e.rs bounds the run so a wedged sidecar fails instead of hanging CI.
 set +e
 SAYTYPE_E2E_AUDIO="$FIXTURE" \
 SAYTYPE_E2E_EXPECT="$EXPECT" \
@@ -52,10 +39,6 @@ SAYTYPE_E2E_TIMEOUT_SECS="${SAYTYPE_E2E_TIMEOUT_SECS:-900}" \
 STATUS=$?
 set -e
 
-# Last-resort net: the harness kills its own children on exit (e2e::finish),
-# but a crashed app can still leave the sidecar holding the model in memory.
-# Match on the tested bundle's path so a live Saytype installed elsewhere
-# keeps its sidecar.
 pkill -f "$(dirname "$APP_BIN")/transcribe-server" >/dev/null 2>&1 || true
 
 if [ $STATUS -ne 0 ]; then

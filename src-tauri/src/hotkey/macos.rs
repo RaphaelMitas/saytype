@@ -12,12 +12,10 @@ use tauri::Manager;
 use super::recording::set_hotkey_held;
 use crate::{config, AppState};
 
-// Track currently held keys
 lazy_static::lazy_static! {
     static ref HELD_KEYS: Mutex<HashSet<i64>> = Mutex::new(HashSet::new());
 }
 
-/// Called when the hotkey changes; a hotkey still down gets released as usual
 pub fn clear_held_keys(app_handle: &tauri::AppHandle) {
     if let Ok(mut held) = HELD_KEYS.lock() {
         held.clear();
@@ -25,18 +23,13 @@ pub fn clear_held_keys(app_handle: &tauri::AppHandle) {
     set_hotkey_held(app_handle, false);
 }
 
-// Store the mach port pointer for re-enabling the tap.
-// Safety: The raw pointer is from CFMachPort which is thread-safe. We only read it
-// after initialization (via OnceLock) and only use it to call CGEventTapEnable.
 static TAP_MACH_PORT: OnceLock<usize> = OnceLock::new();
 
-// FFI declaration for CGEventTapEnable (not exposed by core-graphics crate)
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGEventTapEnable(tap: *mut std::ffi::c_void, enable: bool);
 }
 
-/// Re-enable the event tap if it was disabled by macOS
 fn reenable_tap() {
     if let Some(&port_addr) = TAP_MACH_PORT.get() {
         println!("[HOTKEY] Re-enabling event tap...");
@@ -46,18 +39,11 @@ fn reenable_tap() {
     }
 }
 
-/// Set up the event tap and attach it to the main run loop.
-/// This function returns immediately - it does NOT block.
-/// The event tap will receive events as part of the main run loop.
 pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
     println!("[HOTKEY] Creating CGEventTap...");
     let ax_trusted = crate::text_insertion::check_accessibility_permission();
     println!("[HOTKEY] AXIsProcessTrusted: {}", ax_trusted);
 
-    // Note: TapDisabledByTimeout and TapDisabledByUserInput are NOT included in the mask
-    // because they have special sentinel values (0xFFFFFFFE, 0xFFFFFFFF) that overflow
-    // when the core-graphics crate tries to create a bitmask. These events are automatically
-    // delivered to the callback when the tap is disabled, regardless of the mask.
     let tap = CGEventTap::new(
         CGEventTapLocation::HID,
         CGEventTapPlacement::HeadInsertEventTap,
@@ -68,7 +54,6 @@ pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
             CGEventType::FlagsChanged,
         ],
         move |_proxy, event_type, event| {
-            // Check if tap was disabled and re-enable it
             if matches!(
                 event_type,
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
@@ -92,7 +77,6 @@ pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
         msg
     })?;
 
-    // Store mach port pointer for re-enabling later
     let port_addr = tap.mach_port().as_concrete_TypeRef() as usize;
     let _ = TAP_MACH_PORT.set(port_addr);
 
@@ -103,9 +87,6 @@ pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
         .create_runloop_source(0)
         .map_err(|_| "Failed to create run loop source")?;
 
-    // KEY FIX: Add to MAIN run loop, not current thread's run loop
-    // This ensures events are delivered even when the app is backgrounded,
-    // because Tauri keeps the main run loop alive.
     unsafe {
         let main_run_loop = CFRunLoopGetMain();
         CFRunLoopAddSource(
@@ -115,12 +96,8 @@ pub fn setup_event_tap(app_handle: tauri::AppHandle) -> Result<(), String> {
         );
     }
 
-    // Keep tap and run loop source alive for app lifetime (intentional leak)
-    // These must not be dropped or the event tap will stop working
     std::mem::forget(tap);
     std::mem::forget(run_loop_source);
-
-    // DO NOT call CFRunLoop::run_current() - main run loop is already running via Tauri
 
     println!("[HOTKEY] Event tap attached to main run loop");
     Ok(())
@@ -130,7 +107,6 @@ fn handle_event(app_handle: &tauri::AppHandle, event_type: CGEventType, event: &
     let keycode = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
     let flags = event.get_flags();
 
-    // Get current hotkey configuration from state
     let required_keycodes = match app_handle.try_state::<AppState>() {
         Some(state) => match state.current_hotkey.lock() {
             Ok(hotkey) => hotkey.required_keycodes(),
@@ -141,20 +117,16 @@ fn handle_event(app_handle: &tauri::AppHandle, event_type: CGEventType, event: &
 
     match event_type {
         CGEventType::FlagsChanged => {
-            // For modifier keys, we need to check if they're pressed or released
-            // by checking the event flags
             let is_pressed = is_modifier_pressed(keycode, flags);
 
             update_held_key(keycode, is_pressed);
         }
-        // Non-modifier key pressed or released
         CGEventType::KeyDown | CGEventType::KeyUp if !config::is_modifier_keycode(keycode) => {
             update_held_key(keycode, matches!(event_type, CGEventType::KeyDown));
         }
         _ => {}
     }
 
-    // Check if hotkey combo is now active
     let all_held = match HELD_KEYS.lock() {
         Ok(held) => required_keycodes.iter().all(|kc| held.contains(kc)),
         Err(_) => false,
@@ -163,26 +135,18 @@ fn handle_event(app_handle: &tauri::AppHandle, event_type: CGEventType, event: &
     set_hotkey_held(app_handle, all_held);
 }
 
-/// Check if a modifier key is currently pressed based on event flags
 fn is_modifier_pressed(keycode: i64, flags: CGEventFlags) -> bool {
     match keycode {
-        // Command keys (54 = right, 55 = left)
         54 | 55 => flags.contains(CGEventFlags::CGEventFlagCommand),
-        // Shift keys (56 = left, 60 = right)
         56 | 60 => flags.contains(CGEventFlags::CGEventFlagShift),
-        // Option/Alt keys (58 = left, 61 = right)
         58 | 61 => flags.contains(CGEventFlags::CGEventFlagAlternate),
-        // Control keys (59 = left, 62 = right)
         59 | 62 => flags.contains(CGEventFlags::CGEventFlagControl),
-        // Caps Lock (57)
         57 => flags.contains(CGEventFlags::CGEventFlagAlphaShift),
-        // Function key (63)
         63 => flags.contains(CGEventFlags::CGEventFlagSecondaryFn),
         _ => false,
     }
 }
 
-/// Update the held keys set
 fn update_held_key(keycode: i64, pressed: bool) {
     if let Ok(mut held) = HELD_KEYS.lock() {
         if pressed {

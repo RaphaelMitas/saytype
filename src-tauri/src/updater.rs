@@ -6,7 +6,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-// Awake time, not wall time: the clock behind tokio's sleep pauses while the Mac sleeps
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const PROGRESS_STEP_BYTES: u64 = 1_000_000;
 
@@ -47,7 +46,6 @@ lazy_static::lazy_static! {
     });
 }
 
-/// Only the release workflow sets SAYTYPE_UPDATER: a local build would replace itself with the published release.
 pub fn is_supported() -> bool {
     option_env!("SAYTYPE_UPDATER").is_some() && !crate::e2e::is_enabled()
 }
@@ -142,7 +140,6 @@ async fn download(app: &AppHandle) -> Result<Option<Pending>, Box<dyn Error>> {
         )
         .await?;
 
-    // On disk rather than in memory: a menu bar app can sit on a ready update for days
     let cache_dir = app.path().app_cache_dir()?;
     tokio::fs::create_dir_all(&cache_dir).await?;
     let archive = cache_dir.join("update.tar.gz");
@@ -151,7 +148,6 @@ async fn download(app: &AppHandle) -> Result<Option<Pending>, Box<dyn Error>> {
     Ok(Some(Pending { update, archive }))
 }
 
-/// Main thread only: that serializes installs with quit and restart without the main thread ever waiting on one.
 pub fn install_pending() -> Result<(), String> {
     let Some(Pending { update, archive }) = STATE.lock().unwrap().pending.take() else {
         return Ok(());
@@ -165,7 +161,6 @@ pub fn install_pending() -> Result<(), String> {
 }
 
 fn install(update: &Update, archive: &Path) -> Result<(), Box<dyn Error>> {
-    // Replaced while running, e.g. by `brew upgrade`: don't put this older download over it
     if installed_version().as_deref() != Some(update.current_version.as_str()) {
         return Ok(());
     }
@@ -185,7 +180,6 @@ fn installed_version() -> Option<String> {
         .map(|info| info.version)
 }
 
-/// Main thread only, see [`install_pending`].
 pub fn install_and_restart(app: &AppHandle) {
     if let Err(message) = install_pending() {
         set_status(app, UpdateStatus::Error { message });

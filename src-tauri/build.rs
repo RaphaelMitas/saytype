@@ -4,7 +4,6 @@ fn main() {
     tauri_build::build()
 }
 
-/// Sets `cfg(foundation_models)` only when the Swift bridge is linked.
 fn build_foundation_models_bridge() {
     use std::env;
     use std::path::{Path, PathBuf};
@@ -21,7 +20,6 @@ fn build_foundation_models_bridge() {
         return;
     }
 
-    // Watching xcode-select's link makes cargo scan all of Xcode, so run cargo clean after a switch
     println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
 
@@ -51,7 +49,6 @@ fn build_foundation_models_bridge() {
     let deployment_target = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or("11.0".into());
 
     let status = Command::new(&swiftc)
-        // Without it a single file compiles in script mode and emits a competing _main
         .arg("-parse-as-library")
         .args(["-target", &format!("arm64-apple-macosx{deployment_target}")])
         .args(["-sdk", &sdk, "-O", "-emit-library", "-static", SOURCE, "-o"])
@@ -73,7 +70,6 @@ fn build_foundation_models_bridge() {
     );
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    // Weak, so the app still launches on macOS versions without the framework
     println!("cargo:rustc-link-arg=-weak_framework");
     println!("cargo:rustc-link-arg=FoundationModels");
     println!("cargo:rustc-cfg=foundation_models");

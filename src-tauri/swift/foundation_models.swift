@@ -12,8 +12,6 @@ public func saytypeFmAvailability() -> Int32 {
     }
 }
 
-/// Blocks the calling thread. Returns a malloc'd string the caller frees with
-/// `saytype_fm_free`: the rewrite when `ok` is set to 1, otherwise an error message.
 @_cdecl("saytype_fm_respond")
 public func saytypeFmRespond(
     _ instructions: UnsafePointer<CChar>,
@@ -63,7 +61,6 @@ public func saytypeFmFree(_ pointer: UnsafeMutablePointer<CChar>?) {
 
 @available(macOS 26.0, *)
 private func rewrite(instructions: String, text: String) async throws -> String {
-    // Dictation is the user's own text, so the default guardrails refuse too much of it
     let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
     let session = LanguageModelSession(model: model, instructions: instructions)
     let response = try await session.respond(to: text, options: GenerationOptions(temperature: 0))

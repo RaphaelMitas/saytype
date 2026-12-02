@@ -1,5 +1,3 @@
-//! Display only: the paste still comes from the single pass on release.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -18,11 +16,8 @@ const LEVEL_INTERVAL: Duration = Duration::from_millis(60);
 const LINGER: Duration = Duration::from_millis(1200);
 const FADE: Duration = Duration::from_millis(200);
 
-/// Bumped on every press so loops and outcomes from an earlier recording stand down.
 static SESSION: AtomicU64 = AtomicU64::new(0);
-/// The session still recording, 0 once the hotkey is released.
 static LIVE: AtomicU64 = AtomicU64::new(0);
-/// Bumped on every show and outcome, so only the latest outcome's timer hides the overlay.
 static SHOWN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Serialize)]
@@ -153,7 +148,6 @@ async fn preview_loop(app: AppHandle, session: u64) {
                 send(&app, OverlayEvent::Live { text });
             }
         }
-        // A release can't interrupt a pass, so keep the model idle at least two thirds of the time
         wait = PREVIEW_INTERVAL.max(started.elapsed() * 2);
     }
 
@@ -171,7 +165,6 @@ fn show_on_cursor_screen(app: &AppHandle) {
     if let Some(monitor) = cursor_monitor(app) {
         let scale = monitor.scale_factor();
         let area = monitor.work_area();
-        // macOS converts a physical position with the scale of the screen the window is leaving
         #[cfg(target_os = "macos")]
         {
             let origin = area.position.to_logical::<f64>(scale);
@@ -181,13 +174,11 @@ fn show_on_cursor_screen(app: &AppHandle) {
             let _ = window.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT));
             let _ = window.set_position(tauri::LogicalPosition::new(x, y));
         }
-        // Windows converts a logical one that way instead
         #[cfg(not(target_os = "macos"))]
         {
             let x = area.position.x as f64 + (area.size.width as f64 - WIDTH * scale) / 2.0;
             let y =
                 area.position.y as f64 + area.size.height as f64 - (HEIGHT + BOTTOM_MARGIN) * scale;
-            // Move first: arriving on a screen with another scale rescales the window
             let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
             let _ = window.set_size(tauri::PhysicalSize::new(WIDTH * scale, HEIGHT * scale));
         }
@@ -198,7 +189,6 @@ fn show_on_cursor_screen(app: &AppHandle) {
 fn cursor_monitor(app: &AppHandle) -> Option<Monitor> {
     let primary = app.primary_monitor().ok().flatten();
     let cursor = app.cursor_position().ok()?;
-    // macOS reports the cursor in pixels at the primary screen's scale, but looks monitors up in points
     #[cfg(target_os = "macos")]
     let cursor = cursor.to_logical::<f64>(primary.as_ref().map_or(1.0, Monitor::scale_factor));
     app.monitor_from_point(cursor.x, cursor.y)

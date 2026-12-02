@@ -30,10 +30,12 @@ jobs:
       - name: Check (format + lint, Biome)
         run: pnpm biome check
 
+      - name: No comments or Markdown files
+        run: node scripts/check-comments.mjs
+
       - name: Build check (Vite)
         run: pnpm build
 
-      # Catches a broken capture on the PR instead of at release time
       - name: Screenshot capture
         run: |
           pnpm exec playwright install --with-deps chromium
@@ -53,11 +55,9 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      # Same selection as .github/actions/build-macos, so clippy sees the Swift bridge
       - name: Select newest stable Xcode
         run: sudo xcode-select -s "$(find -E /Applications -maxdepth 1 -type d -regex '.*/Xcode_[0-9.]+\.app' | sort -V | tail -1)"
 
-      # PR caches can't be read by other PRs and only fill the 10 GB repo cache
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
@@ -78,7 +78,6 @@ jobs:
       - name: Run tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-  # otherwise Windows only compiles in release, where a break blocks the macOS release
   rust-windows:
     name: Rust (Windows)
     runs-on: windows-latest
@@ -107,31 +106,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # The Parakeet weights are ~1.2GB and immutable.
       - name: Cache HuggingFace model
         uses: actions/cache@v6
         with:
           path: ~/.cache/huggingface
           key: ${{ runner.os }}-hf-parakeet-tdt-0.6b-v3
 
-      # Also runs the E2E suites: the sidecar is built once here (inside
-      # build-macos), so a separate E2E job would rebuild the identical
-      # binary on a second runner and pin its own Python version that could
-      # drift from the one the shipped binary is built with.
       - name: Build macOS app
         uses: ./.github/actions/build-macos
 
-      # Runs the frozen binary in all three modes the Rust side speaks:
-      # --transcribe, stdin/stdout IPC, and --train. PyInstaller breakage
-      # (missing hidden imports, missing MLX data files) only shows up here.
       - name: E2E — sidecar protocol and transcription
         timeout-minutes: 25
         run: |
           TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
           python3 tests/e2e/sidecar_e2e.py "src-tauri/binaries/transcribe-server-$TRIPLE"
 
-      # Exercises the real bundle: sidecar lookup inside Saytype.app, spawn,
-      # ready handshake, and the full Rust -> Python -> Rust round trip.
       - name: E2E — bundled app transcribes fixture
         timeout-minutes: 25
         run: ./tests/e2e/app_e2e.sh
@@ -179,4 +168,4 @@ jobs:
       - name: TDT loss matches brute force
         run: |
           source .venv/bin/activate
-          python tests/test_tdt_loss.py
+          PYTHONPATH=sidecar python tests/test_tdt_loss.py

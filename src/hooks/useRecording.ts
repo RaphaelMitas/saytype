@@ -27,7 +27,6 @@ export function useRecording(): UseRecordingResult {
   const [lastTranscription, setLastTranscription] = useState<Transcription | null>(null);
   const [dictationError, setDictationError] = useState<string | null>(null);
 
-  // An earlier dictation can finish while the next one is already recording
   const settle = () => setActivity((current) => (current === "recording" ? current : "idle"));
 
   useEffect(() => {

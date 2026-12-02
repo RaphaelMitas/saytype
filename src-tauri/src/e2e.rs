@@ -1,28 +1,3 @@
-//! Headless end-to-end harness for CI.
-//!
-//! When `SAYTYPE_E2E_AUDIO` points at a WAV file, the app skips the parts that
-//! need TCC permissions or a user (event tap, settings window), transcribes that
-//! file through the normal [`crate::transcriber`] path, and exits. In server mode it
-//! transcribes nothing itself: it serves until `tests/e2e/wyoming_e2e.py` kills it.
-//!
-//! This is the only way to exercise the real bundled app in a pipeline: it covers
-//! sidecar path resolution inside `Saytype.app`, process spawn, the ready
-//! handshake, and the full Rust -> Python -> Rust round trip — none of which the
-//! sidecar-only tests can see.
-//!
-//! Beware: this gate is nothing but the env var. A stale `SAYTYPE_E2E_AUDIO`
-//! export in a dev shell turns any launch from that shell (including
-//! `pnpm tauri dev`) into a headless transcribe-and-exit run. It cannot be a
-//! compile-time gate because CI must drive the release bundle that ships.
-//!
-//! Env vars:
-//!   `SAYTYPE_E2E_AUDIO`         WAV to transcribe; presence enables the harness
-//!   `SAYTYPE_E2E_EXPECT`        optional expected transcript; mismatch exits 1
-//!   `SAYTYPE_E2E_MODE`          local | client | server; defaults to local.
-//!                               server only serves; client needs `server_url`
-//!                               in the config.
-//!   `SAYTYPE_E2E_TIMEOUT_SECS`  watchdog, default 900
-
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -34,12 +9,8 @@ const MODE_VAR: &str = "SAYTYPE_E2E_MODE";
 const TIMEOUT_VAR: &str = "SAYTYPE_E2E_TIMEOUT_SECS";
 const DEFAULT_TIMEOUT_SECS: u64 = 900;
 
-/// PIDs of transcribe-server children spawned during this run, so `finish` can
-/// guarantee cleanup even when the graceful path is unavailable (wedged sidecar,
-/// failed handshake).
 static CHILD_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// The audio file to transcribe, if the harness is enabled.
 pub fn audio_path() -> Option<String> {
     std::env::var(AUDIO_VAR).ok().filter(|p| !p.is_empty())
 }
@@ -48,7 +19,6 @@ pub fn is_enabled() -> bool {
     audio_path().is_some()
 }
 
-/// Records a spawned sidecar child for kill-on-exit. No-op outside E2E runs.
 pub fn register_child(pid: u32) {
     if !is_enabled() {
         return;
@@ -74,12 +44,6 @@ fn kill_registered_children() {
     }
 }
 
-/// Pins the transcription mode and the server port during an E2E run so the result
-/// does not depend on whatever config the developer or runner happens to have on
-/// disk. Defaults to Local; a no-op outside E2E runs.
-///
-/// Resolved (and logged) once — load_config runs on every transcription and
-/// would otherwise spam the E2E output.
 pub fn apply_mode_override(mut config: AppConfig) -> AppConfig {
     static OVERRIDE: OnceLock<Option<AppMode>> = OnceLock::new();
 
@@ -108,8 +72,6 @@ pub fn apply_mode_override(mut config: AppConfig) -> AppConfig {
     config
 }
 
-/// Kills the app if it wedges, so a stuck sidecar fails the job instead of
-/// hanging it until the runner's own timeout.
 pub fn spawn_watchdog() {
     let secs = std::env::var(TIMEOUT_VAR)
         .ok()
@@ -123,8 +85,6 @@ pub fn spawn_watchdog() {
     });
 }
 
-/// Casing and punctuation are not part of the contract; words are.
-/// Keep in sync with `normalize` in tests/e2e/sidecar_e2e.py.
 fn normalize(text: &str) -> String {
     text.to_lowercase()
         .chars()
@@ -135,19 +95,12 @@ fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-/// Shuts the sidecar down and exits. Never returns.
-///
-/// `sidecar::shutdown` only try-locks (a wedged transcribe holds that lock
-/// across a blocking read — the watchdog must not deadlock behind it), so the
-/// PID sweep is what guarantees no orphaned sidecar survives the exit.
 pub(crate) fn finish(code: i32) -> ! {
     crate::sidecar::shutdown();
     kill_registered_children();
     std::process::exit(code)
 }
 
-/// Transcribes the configured file and exits with 0 on success, 1 on failure.
-/// Returns only in server mode, where the app keeps serving until it is killed.
 pub async fn run(app_handle: &tauri::AppHandle, audio_path: &str) {
     if crate::config::running_mode() == AppMode::ServerOnly {
         println!("[E2E] Server mode: serving until killed");

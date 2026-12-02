@@ -4,7 +4,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Modifier key enum for hotkey configuration
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Modifier {
@@ -15,16 +14,11 @@ pub enum Modifier {
     Function,
 }
 
-/// Hotkey configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HotkeyConfig {
-    /// Modifier keys required (e.g., [Command], or [Control, Shift])
     pub modifiers: Vec<Modifier>,
-    /// Non-modifier key keycode, if any (e.g., Space=49, F13=105)
     pub key: Option<i64>,
-    /// Whether modifier is left (1) or right (2) side, maps keycode -> location
     pub modifier_locations: Vec<(i64, u32)>,
-    /// Human-readable label (e.g., "Right ⌘" or "Ctrl+Space")
     pub label: String,
 }
 
@@ -32,21 +26,19 @@ impl Default for HotkeyConfig {
     fn default() -> Self {
         #[cfg(target_os = "macos")]
         {
-            // Default to Right Command key (keycode 54)
             Self {
                 modifiers: vec![Modifier::Command],
                 key: None,
-                modifier_locations: vec![(54, 2)], // Right Command
+                modifier_locations: vec![(54, 2)],
                 label: "Right ⌘".to_string(),
             }
         }
         #[cfg(target_os = "windows")]
         {
-            // Default to Right Alt key (VK_RMENU = 165)
             Self {
                 modifiers: vec![Modifier::Option],
                 key: None,
-                modifier_locations: vec![(165, 2)], // Right Alt
+                modifier_locations: vec![(165, 2)],
                 label: "Right Alt".to_string(),
             }
         }
@@ -63,7 +55,6 @@ impl Default for HotkeyConfig {
 }
 
 impl HotkeyConfig {
-    /// Get all keycodes that must be held for this hotkey
     pub fn required_keycodes(&self) -> HashSet<i64> {
         let mut keycodes: HashSet<i64> =
             self.modifier_locations.iter().map(|(kc, _)| *kc).collect();
@@ -73,13 +64,11 @@ impl HotkeyConfig {
         keycodes
     }
 
-    /// Get all modifier keycodes (for clearing before paste)
     pub fn modifier_keycodes(&self) -> Vec<i64> {
         self.modifier_locations.iter().map(|(kc, _)| *kc).collect()
     }
 }
 
-/// App mode for transcription routing
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppMode {
@@ -88,7 +77,7 @@ pub enum AppMode {
     ServerOnly,
 }
 
-#[allow(clippy::derivable_impls)] // Platform-conditional default requires manual impl
+#[allow(clippy::derivable_impls)]
 impl Default for AppMode {
     fn default() -> Self {
         #[cfg(target_os = "windows")]
@@ -102,7 +91,6 @@ impl Default for AppMode {
     }
 }
 
-/// How the on-screen preview looks while recording
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewStyle {
@@ -112,7 +100,6 @@ pub enum PreviewStyle {
     Off,
 }
 
-/// App configuration
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
     pub hotkey: HotkeyConfig,
@@ -128,7 +115,6 @@ pub struct AppConfig {
     pub post_processing: crate::post_processing::Settings,
     #[serde(default)]
     pub words: Vec<Word>,
-    /// Negative so configs from before History existed, and fresh installs, keep it on
     #[serde(default)]
     pub history_off: bool,
     #[serde(default)]
@@ -176,7 +162,6 @@ fn config_path() -> Result<PathBuf, String> {
     Ok(data_dir()?.join("config.json"))
 }
 
-/// Load configuration from disk
 pub fn load_config() -> AppConfig {
     match config_path() {
         Ok(path) => {
@@ -224,7 +209,6 @@ pub fn update(change: impl FnOnce(&mut AppConfig)) -> Result<(), String> {
     })
 }
 
-/// Saves nothing when `change` fails
 pub fn try_update<T>(
     change: impl FnOnce(&mut AppConfig) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -236,13 +220,9 @@ pub fn try_update<T>(
     Ok(result)
 }
 
-/// Map JavaScript event.code to platform keycode
 #[cfg(not(target_os = "windows"))]
 pub fn js_code_to_keycode(code: &str) -> Option<i64> {
-    // macOS keycodes
-    // Reference: https://eastmanreference.com/complete-list-of-applescript-key-codes
     match code {
-        // Letters
         "KeyA" => Some(0),
         "KeyS" => Some(1),
         "KeyD" => Some(2),
@@ -296,19 +276,17 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
         "Backspace" => Some(51),
         "Escape" => Some(53),
 
-        // Modifier keys with side differentiation
-        "MetaRight" => Some(54), // Right Command
-        "MetaLeft" => Some(55),  // Left Command
-        "ShiftLeft" => Some(56), // Left Shift
+        "MetaRight" => Some(54),
+        "MetaLeft" => Some(55),
+        "ShiftLeft" => Some(56),
         "CapsLock" => Some(57),
-        "AltLeft" => Some(58),      // Left Option
-        "ControlLeft" => Some(59),  // Left Control
-        "ShiftRight" => Some(60),   // Right Shift
-        "AltRight" => Some(61),     // Right Option
-        "ControlRight" => Some(62), // Right Control
-        "Fn" => Some(63),           // Function key
+        "AltLeft" => Some(58),
+        "ControlLeft" => Some(59),
+        "ShiftRight" => Some(60),
+        "AltRight" => Some(61),
+        "ControlRight" => Some(62),
+        "Fn" => Some(63),
 
-        // Function keys
         "F17" => Some(64),
         "NumpadDecimal" => Some(65),
         "NumpadMultiply" => Some(67),
@@ -361,11 +339,9 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
     }
 }
 
-/// Map JavaScript event.code to Windows Virtual Key code
 #[cfg(target_os = "windows")]
 pub fn js_code_to_keycode(code: &str) -> Option<i64> {
     match code {
-        // Letters (VK_A=0x41 .. VK_Z=0x5A)
         "KeyA" => Some(0x41),
         "KeyB" => Some(0x42),
         "KeyC" => Some(0x43),
@@ -393,7 +369,6 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
         "KeyY" => Some(0x59),
         "KeyZ" => Some(0x5A),
 
-        // Numbers (VK_0=0x30 .. VK_9=0x39)
         "Key0" | "Digit0" => Some(0x30),
         "Key1" | "Digit1" => Some(0x31),
         "Key2" | "Digit2" => Some(0x32),
@@ -405,26 +380,23 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
         "Key8" | "Digit8" => Some(0x38),
         "Key9" | "Digit9" => Some(0x39),
 
-        // Common keys
-        "Enter" => Some(0x0D),     // VK_RETURN
-        "Tab" => Some(0x09),       // VK_TAB
-        "Space" => Some(0x20),     // VK_SPACE
-        "Backspace" => Some(0x08), // VK_BACK
-        "Escape" => Some(0x1B),    // VK_ESCAPE
-        "Delete" => Some(0x2E),    // VK_DELETE
+        "Enter" => Some(0x0D),
+        "Tab" => Some(0x09),
+        "Space" => Some(0x20),
+        "Backspace" => Some(0x08),
+        "Escape" => Some(0x1B),
+        "Delete" => Some(0x2E),
 
-        // Modifiers with side differentiation (using extended VK codes)
-        "ShiftLeft" => Some(0xA0),    // VK_LSHIFT
-        "ShiftRight" => Some(0xA1),   // VK_RSHIFT
-        "ControlLeft" => Some(0xA2),  // VK_LCONTROL
-        "ControlRight" => Some(0xA3), // VK_RCONTROL
-        "AltLeft" => Some(0xA4),      // VK_LMENU
-        "AltRight" => Some(0xA5),     // VK_RMENU
-        "MetaLeft" => Some(0x5B),     // VK_LWIN
-        "MetaRight" => Some(0x5C),    // VK_RWIN
-        "CapsLock" => Some(0x14),     // VK_CAPITAL
+        "ShiftLeft" => Some(0xA0),
+        "ShiftRight" => Some(0xA1),
+        "ControlLeft" => Some(0xA2),
+        "ControlRight" => Some(0xA3),
+        "AltLeft" => Some(0xA4),
+        "AltRight" => Some(0xA5),
+        "MetaLeft" => Some(0x5B),
+        "MetaRight" => Some(0x5C),
+        "CapsLock" => Some(0x14),
 
-        // Function keys
         "F1" => Some(0x70),
         "F2" => Some(0x71),
         "F3" => Some(0x72),
@@ -446,32 +418,28 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
         "F19" => Some(0x82),
         "F20" => Some(0x83),
 
-        // Arrow keys
         "ArrowLeft" => Some(0x25),
         "ArrowUp" => Some(0x26),
         "ArrowRight" => Some(0x27),
         "ArrowDown" => Some(0x28),
 
-        // Navigation
         "Home" => Some(0x24),
         "End" => Some(0x23),
         "PageUp" => Some(0x21),
         "PageDown" => Some(0x22),
 
-        // Punctuation / symbols
-        "Equal" => Some(0xBB),        // VK_OEM_PLUS
-        "Minus" => Some(0xBD),        // VK_OEM_MINUS
-        "BracketLeft" => Some(0xDB),  // VK_OEM_4
-        "BracketRight" => Some(0xDD), // VK_OEM_6
-        "Backslash" => Some(0xDC),    // VK_OEM_5
-        "Semicolon" => Some(0xBA),    // VK_OEM_1
-        "Quote" => Some(0xDE),        // VK_OEM_7
-        "Comma" => Some(0xBC),        // VK_OEM_COMMA
-        "Period" => Some(0xBE),       // VK_OEM_PERIOD
-        "Slash" => Some(0xBF),        // VK_OEM_2
-        "Backquote" => Some(0xC0),    // VK_OEM_3
+        "Equal" => Some(0xBB),
+        "Minus" => Some(0xBD),
+        "BracketLeft" => Some(0xDB),
+        "BracketRight" => Some(0xDD),
+        "Backslash" => Some(0xDC),
+        "Semicolon" => Some(0xBA),
+        "Quote" => Some(0xDE),
+        "Comma" => Some(0xBC),
+        "Period" => Some(0xBE),
+        "Slash" => Some(0xBF),
+        "Backquote" => Some(0xC0),
 
-        // Numpad
         "Numpad0" => Some(0x60),
         "Numpad1" => Some(0x61),
         "Numpad2" => Some(0x62),
@@ -494,11 +462,9 @@ pub fn js_code_to_keycode(code: &str) -> Option<i64> {
     }
 }
 
-/// Map platform keycode to display label
 #[cfg(target_os = "windows")]
 pub fn keycode_to_label(keycode: i64) -> String {
     match keycode {
-        // Modifiers
         0xA0 => "Left Shift".to_string(),
         0xA1 => "Right Shift".to_string(),
         0xA2 => "Left Ctrl".to_string(),
@@ -509,7 +475,6 @@ pub fn keycode_to_label(keycode: i64) -> String {
         0x5C => "Right Win".to_string(),
         0x14 => "Caps Lock".to_string(),
 
-        // Common keys
         0x20 => "Space".to_string(),
         0x0D => "Enter".to_string(),
         0x09 => "Tab".to_string(),
@@ -517,22 +482,17 @@ pub fn keycode_to_label(keycode: i64) -> String {
         0x08 => "Backspace".to_string(),
         0x2E => "Delete".to_string(),
 
-        // Function keys
         k @ 0x70..=0x83 => format!("F{}", k - 0x70 + 1),
 
-        // Letters
         k @ 0x41..=0x5A => format!("{}", (k as u8) as char),
 
-        // Numbers
         k @ 0x30..=0x39 => format!("{}", k - 0x30),
 
-        // Arrow keys
         0x25 => "Left".to_string(),
         0x26 => "Up".to_string(),
         0x27 => "Right".to_string(),
         0x28 => "Down".to_string(),
 
-        // Navigation
         0x24 => "Home".to_string(),
         0x23 => "End".to_string(),
         0x21 => "Page Up".to_string(),
@@ -545,7 +505,6 @@ pub fn keycode_to_label(keycode: i64) -> String {
 #[cfg(not(target_os = "windows"))]
 pub fn keycode_to_label(keycode: i64) -> String {
     match keycode {
-        // Modifiers
         54 => "Right ⌘".to_string(),
         55 => "Left ⌘".to_string(),
         56 => "Left ⇧".to_string(),
@@ -557,14 +516,12 @@ pub fn keycode_to_label(keycode: i64) -> String {
         57 => "⇪ Caps Lock".to_string(),
         63 => "fn".to_string(),
 
-        // Common keys
         49 => "Space".to_string(),
         36 => "Return".to_string(),
         48 => "Tab".to_string(),
         53 => "Escape".to_string(),
         51 => "Delete".to_string(),
 
-        // Function keys
         122 => "F1".to_string(),
         120 => "F2".to_string(),
         99 => "F3".to_string(),
@@ -586,7 +543,6 @@ pub fn keycode_to_label(keycode: i64) -> String {
         80 => "F19".to_string(),
         90 => "F20".to_string(),
 
-        // Letters
         0 => "A".to_string(),
         11 => "B".to_string(),
         8 => "C".to_string(),
@@ -614,7 +570,6 @@ pub fn keycode_to_label(keycode: i64) -> String {
         16 => "Y".to_string(),
         6 => "Z".to_string(),
 
-        // Numbers
         18 => "1".to_string(),
         19 => "2".to_string(),
         20 => "3".to_string(),
@@ -626,7 +581,6 @@ pub fn keycode_to_label(keycode: i64) -> String {
         25 => "9".to_string(),
         29 => "0".to_string(),
 
-        // Arrow keys
         123 => "←".to_string(),
         124 => "→".to_string(),
         125 => "↓".to_string(),
@@ -636,11 +590,9 @@ pub fn keycode_to_label(keycode: i64) -> String {
     }
 }
 
-/// Check if a keycode is a modifier key
 pub fn is_modifier_keycode(keycode: i64) -> bool {
     #[cfg(target_os = "windows")]
     {
-        // VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_CAPITAL
         matches!(
             keycode,
             0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5 | 0x5B | 0x5C | 0x14
@@ -652,11 +604,9 @@ pub fn is_modifier_keycode(keycode: i64) -> bool {
     }
 }
 
-/// Build a display label from keycodes
 pub fn build_label(keycodes: &[i64]) -> String {
     let mut labels: Vec<String> = keycodes.iter().map(|&kc| keycode_to_label(kc)).collect();
 
-    // Sort so modifiers come first
     labels.sort_by(|a, b| {
         let a_is_mod = is_modifier_label(a);
         let b_is_mod = is_modifier_label(b);
