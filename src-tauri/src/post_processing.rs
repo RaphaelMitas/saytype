@@ -1,5 +1,3 @@
-//! Rewrites a transcript with a language model before it's pasted.
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -107,7 +105,6 @@ impl Settings {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-// Only the Swift bridge reports anything but Unsupported
 #[cfg_attr(not(foundation_models), allow(dead_code))]
 pub enum Availability {
     Available,
@@ -201,7 +198,6 @@ async fn rewrite(prompt: &str, text: &str) -> Result<String, String> {
     Ok(rewritten.to_string())
 }
 
-/// An error means paste the raw text.
 pub async fn apply(text: &str) -> Result<String, String> {
     let settings = config::load_config().post_processing;
     if !settings.enabled {
@@ -250,7 +246,6 @@ pub async fn select_post_processing_prompt(id: String) -> Result<(), String> {
     config::update(|config| config.post_processing.prompt_id = id)
 }
 
-/// `None` creates and selects a custom prompt. A built-in keeps its name, only its text is saved as an edit.
 #[tauri::command]
 pub async fn save_post_processing_prompt(
     id: Option<String>,

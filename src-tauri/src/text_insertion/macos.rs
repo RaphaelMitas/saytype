@@ -18,10 +18,8 @@ use objc2_foundation::{NSArray, NSData, NSString};
 const ANSI_V_KEYCODE: u16 = 9;
 const LEFT_COMMAND_KEYCODE: u16 = 55;
 const KEY_HOLD: Duration = Duration::from_millis(15);
-// slowest measured read after ⌘V: 173 ms on a busy Chrome page
 const RESTORE_AFTER: Duration = Duration::from_secs(1);
 const MAX_RESTORE_BYTES: usize = 32 << 20;
-// nspasteboard.org markers: clipboard managers skip items carrying them.
 const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
 const MARKER_TYPES: [&str; 3] = [
     TRANSIENT_TYPE,
@@ -33,12 +31,10 @@ static PASTE: Mutex<()> = Mutex::new(());
 
 type Snapshot = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
 
-/// Waits ~1 s before restoring the clipboard; never call on the main thread.
 pub fn insert_text(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
     let _serialized = PASTE.lock().unwrap_or_else(|e| e.into_inner());
     let pasteboard = NSPasteboard::generalPasteboard();
 
-    // CGEventPost drops events silently without Accessibility
     let events = if super::check_accessibility_permission() {
         command_v_events(command_v_keycode(app))
     } else {
@@ -70,7 +66,6 @@ pub fn insert_text(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// None if the clipboard had items but none fit the budget, so the transcript stays.
 fn snapshot(pasteboard: &NSPasteboard) -> Option<Snapshot> {
     let originals = pasteboard.pasteboardItems().unwrap_or_default();
     let mut bytes = 0;
@@ -84,7 +79,6 @@ fn snapshot(pasteboard: &NSPasteboard) -> Option<Snapshot> {
             let Some(data) = item.dataForType(&kind) else {
                 continue;
             };
-            // Dropping only this type lets a huge copy still keep its text.
             if bytes + data.length() > MAX_RESTORE_BYTES {
                 continue;
             }
@@ -98,14 +92,12 @@ fn snapshot(pasteboard: &NSPasteboard) -> Option<Snapshot> {
     (!items.is_empty() || originals.is_empty()).then_some(items)
 }
 
-// Promised files are produced by the source app on demand and can't be written back.
 fn is_file_promise(kind: &NSString) -> bool {
     let kind = kind.to_string();
     kind.starts_with("com.apple.pasteboard.promised-")
         || kind == "com.apple.NSFilePromiseItemMetaData"
 }
 
-/// Hidden only while pasting; a transcript left behind is the user's only copy.
 fn write_transcript(pasteboard: &NSPasteboard, text: &str, pasting: bool) {
     let item = NSPasteboardItem::new();
     item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
@@ -128,7 +120,6 @@ fn restore_items(snapshot: Snapshot) -> Vec<Retained<NSPasteboardItem>> {
             for (kind, data) in entries {
                 item.setData_forType(&data, &kind);
             }
-            // Clipboard managers already logged this copy once.
             item.setData_forType(&NSData::new(), &NSString::from_str(TRANSIENT_TYPE));
             item
         })
@@ -166,7 +157,6 @@ fn command_v_events(v_keycode: u16) -> Result<Vec<CGEvent>, String> {
     .collect()
 }
 
-// Dvorak types "." on keycode 9, and the TIS layout APIs only work on the main thread.
 fn command_v_keycode(app: &tauri::AppHandle) -> u16 {
     let (tx, rx) = mpsc::sync_channel(1);
     if app

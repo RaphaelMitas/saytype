@@ -89,7 +89,6 @@ DE = [
     "Also gut, dann eben {W}.",
 ]
 
-# Ordinary fillers for the same templates, so the model doesn't learn "TTS voice means list word".
 FILLERS_EN = [
     "the budget",
     "the garden",

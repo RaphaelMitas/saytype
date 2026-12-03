@@ -1,18 +1,14 @@
 """Check the TDT loss against brute-force enumeration of every path on tiny random inputs.
 
-sidecar/venv/bin/python tests/test_tdt_loss.py
+PYTHONPATH=sidecar sidecar/venv/bin/python tests/test_tdt_loss.py
 """
 
 import math
-import sys
 from functools import lru_cache
-from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sidecar"))
-from tdt_loss import tdt_log_likelihood  # noqa: E402
+from tdt_loss import tdt_log_likelihood
 
 DURATIONS = [0, 1, 2, 3, 4]
 

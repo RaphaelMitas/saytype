@@ -38,14 +38,12 @@ from parakeet_mlx.audio import get_logmel
 from tdt_loss import tdt_log_likelihood
 from vocab_templates import DE, EN, FILLERS_DE, FILLERS_EN
 
-# Bump when anything below changes what a cached clip contains
 RECIPE = 1
 CLIPS_PER_WORD = 16
 FILLER_CLIPS = 4
 GERMAN_FRACTION = 0.2
 EPOCHS = 3
 BATCH = 4
-# Peak memory grows with clips × frames × tokens; 12k of those stays around 3 GB
 MAX_BATCH_CELLS = 12_000
 LEARNING_RATE = 1e-4
 EXAMPLE_WEIGHT = 4
@@ -53,7 +51,6 @@ MAX_EXAMPLE_SECONDS = 15
 RATES = [150, 170, 185, 200, 220]
 SAMPLE_RATE = 16000
 
-# Novelty and old robotic voices; every other installed English or German voice is used
 NOT_HUMAN = {
     "Albert",
     "Bad News",
@@ -116,7 +113,6 @@ class Model:
     def unwritable(self, text: str) -> str:
         """Characters the model has no token for; training on them would teach it to type <unk>."""
         unk = self.tokenizer.unk_id()
-        # The tokenizer normalizes whole strings, so a lone combining accent would look unwritable
         text = unicodedata.normalize("NFKC", text)
         return "".join(sorted({c for c in text if unk in self.tokenizer.EncodeAsIds(c)}))
 
@@ -290,7 +286,6 @@ class Head(nn.Module):
 
     def __call__(self, features, tokens, frames, labels):
         embed = self.decoder.prediction["embed"](tokens)
-        # Inference starts the decoder from a zero vector, not from an embedded token
         embed = mx.concatenate([mx.zeros_like(embed[:, :1]), embed], axis=1)
         prediction, _ = self.decoder.prediction["dec_rnn"](embed)
         logits = self.joint(features, prediction)
@@ -373,7 +368,6 @@ def write_head(weights: dict[str, mx.array], head_path: Path, meta_path: Path, s
     head_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = head_path.with_name(".head.tmp.safetensors")
     mx.save_safetensors(str(tmp), weights)
-    # No spec beats a stale one: a crash here costs a retrain, never an old head passing as current
     meta_path.unlink(missing_ok=True)
     tmp.replace(head_path)
     meta_tmp = meta_path.with_name(f".{meta_path.name}.tmp")
@@ -411,15 +405,12 @@ def run(job_path: Path, model, model_name: str) -> None:
 
     start = 0.6 if prepare_units else 0.0
     weights = train(model, rows, lambda done: emit(progress=start + (1 - start) * done))
-    # A run the app stopped but that kept going must not overwrite a newer head
     if json.loads(job_path.read_text())["spec"] != job["spec"]:
         raise RuntimeError("Superseded by a newer training run")
     write_head(weights, Path(job["head_path"]), Path(job["meta_path"]), job["spec"])
 
-    # Removed words and deleted examples go too, including features of the user's voice
     used = {word_cache(word, voices, cache_dir) for word in words}
     used |= {example_cache(example, cache_dir) for example in job["examples"]}
     for cached in cache_dir.glob("*/*.npz"):
-        # Dotfiles are another run's writes in progress
         if cached not in used and not cached.name.startswith("."):
             cached.unlink(missing_ok=True)

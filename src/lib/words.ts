@@ -19,7 +19,6 @@ export type VocabStatus =
   | { state: "training"; progress: number }
   | { state: "failed"; message: string };
 
-// Short and ordinary, so the word is the only unusual thing in the recording
 const PROMPTS = [
   "Can you send me the notes about {W}?",
   "I talked to someone about {W} today.",

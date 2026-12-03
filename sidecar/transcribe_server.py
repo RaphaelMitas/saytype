@@ -6,13 +6,10 @@ A sidecar process that uses parakeet-mlx for offline speech-to-text transcriptio
 Communicates with the Tauri app via command-line arguments and stdout JSON.
 
 Usage:
-    # Server mode (waits for stdin commands)
     ./transcribe_server.py
 
-    # Direct transcription mode
     ./transcribe_server.py --transcribe /path/to/audio.wav
 
-    # Learn the user's words, writing a head the serving modes pick up via --vocab-dir
     ./transcribe_server.py --train /path/to/job.json
 """
 
@@ -27,7 +24,6 @@ import vocab_trainer
 from mlx.utils import tree_unflatten
 from parakeet_mlx.audio import get_logmel
 
-# Global model cache
 _model = None
 _model_name = None
 
@@ -80,7 +76,6 @@ def load_model(model_name: str):
 
         _model = from_pretrained(model_name)
         _model_name = model_name
-        # from_pretrained skips the tokenizer, and training needs it cached for when it runs offline
         try:
             vocab_trainer.tokenizer_path(model_name)
         except Exception as e:
@@ -106,17 +101,12 @@ def warmup_model(model_name: str):
 
     model = load_model(model_name)
 
-    # Create 3 seconds of silence at 16kHz (realistic length)
-    # This creates ~188 mel frames, similar to real recordings
     dummy_audio = np.zeros(16000 * 3, dtype=np.float32)
     audio_mx = mx.array(dummy_audio)
 
-    # Run full inference pipeline to compile Metal kernels
     mel = get_logmel(audio_mx, model.preprocessor_config)
     result = model.generate(mel)
 
-    # Force MLX to complete all lazy evaluation by accessing the result
-    # This ensures Metal kernels are actually compiled, not just scheduled
     if result:
         _ = result[0].text
 
@@ -136,30 +126,23 @@ def transcribe_audio(audio_path: str, model_name: str) -> dict:
         Dictionary with 'success', 'text' or 'error' keys
     """
     try:
-        # Verify file exists
         if not Path(audio_path).exists():
             return {"success": False, "error": f"Audio file not found: {audio_path}"}
 
-        # Load model
         model = load_model(model_name)
 
-        # Load audio with soundfile (no FFmpeg required)
         audio_data, sr = sf.read(audio_path)
 
-        # Convert to mono if stereo
         if len(audio_data.shape) > 1:
             audio_data = audio_data.mean(axis=1)
 
-        # Convert to mlx array (matching load_audio output format)
         audio_mx = mx.array(audio_data.astype("float32"))
 
         if _vocab_head is not None:
             _vocab_head.sync(model)
 
-        # Get mel spectrogram
         mel = get_logmel(audio_mx, model.preprocessor_config)
 
-        # Generate transcription
         result = model.generate(mel)[0]
         text = result.text.strip()
 
@@ -178,7 +161,6 @@ def server_mode(model_name: str):
         {"command": "transcribe", "audio_path": "/path/to/file.wav"}
             -> {"success": true, "text": "..."}
     """
-    # Load model and warm up BEFORE reporting ready
     print(json.dumps({"status": "loading"}), flush=True)
     load_model(model_name)
     warmup_model(model_name)
@@ -240,7 +222,6 @@ def main():
     if args.vocab_dir:
         _vocab_head = VocabHead(args.vocab_dir / "head.safetensors")
 
-    # MLX keeps freed GPU buffers up to ~RAM size, and each new input shape adds more
     mx.set_cache_limit(512 << 20)
 
     if args.train:
@@ -251,11 +232,9 @@ def main():
             sys.exit(1)
         vocab_trainer.emit(success=True)
     elif args.transcribe:
-        # Direct transcription mode
         result = transcribe_audio(args.transcribe, model_name)
         print(json.dumps(result), flush=True)
     else:
-        # Stdin/stdout IPC mode
         server_mode(model_name)
 
 

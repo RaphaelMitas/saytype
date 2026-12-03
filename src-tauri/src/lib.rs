@@ -112,7 +112,6 @@ async fn test_stop_and_transcribe(app_handle: tauri::AppHandle) -> Result<String
     let result = transcriber::transcribe(&app_handle, &audio_path).await?;
     println!("[TEST] Transcription result: {}", result);
 
-    // Clean up
     let _ = std::fs::remove_file(&audio_path);
 
     Ok(result)
@@ -123,11 +122,9 @@ async fn quit_app(app_handle: tauri::AppHandle) {
     app_handle.exit(0);
 }
 
-/// Restarts the app. Returns true if restarting, false if in dev mode (manual restart needed).
 #[tauri::command]
 async fn restart_app(app_handle: tauri::AppHandle) -> Result<bool, String> {
     if cfg!(debug_assertions) {
-        // Dev mode: can't restart because the Tauri CLI owns the process lifecycle
         return Ok(false);
     }
     app_handle
@@ -190,9 +187,7 @@ async fn get_current_hotkey(state: tauri::State<'_, AppState>) -> Result<HotkeyC
 
 #[derive(serde::Deserialize)]
 pub struct SetHotkeyParams {
-    /// JavaScript event.code values for the keys
     pub codes: Vec<String>,
-    /// Keyboard locations (1=left, 2=right) for modifiers
     pub locations: Vec<u32>,
 }
 
@@ -208,7 +203,6 @@ async fn set_hotkey(
         return Err("At least one key is required".to_string());
     }
 
-    // Convert JS codes to keycodes
     let mut keycodes: Vec<i64> = Vec::new();
     let mut modifier_locations: Vec<(i64, u32)> = Vec::new();
     let mut modifiers: Vec<Modifier> = Vec::new();
@@ -223,7 +217,6 @@ async fn set_hotkey(
 
         if is_modifier_keycode(keycode) {
             modifier_locations.push((keycode, location));
-            // Determine modifier type (platform-specific keycodes)
             #[cfg(not(target_os = "windows"))]
             match keycode {
                 54 | 55 => modifiers.push(Modifier::Command),
@@ -235,9 +228,9 @@ async fn set_hotkey(
             }
             #[cfg(target_os = "windows")]
             match keycode {
-                0x5B | 0x5C => modifiers.push(Modifier::Command), // Win keys
+                0x5B | 0x5C => modifiers.push(Modifier::Command),
                 0xA0 | 0xA1 => modifiers.push(Modifier::Shift),
-                0xA4 | 0xA5 => modifiers.push(Modifier::Option), // Alt keys
+                0xA4 | 0xA5 => modifiers.push(Modifier::Option),
                 0xA2 | 0xA3 => modifiers.push(Modifier::Control),
                 _ => {}
             }
@@ -255,17 +248,14 @@ async fn set_hotkey(
         label,
     };
 
-    // Update the hotkey in state
     {
         let mut hotkey = state.current_hotkey.lock().map_err(|e| e.to_string())?;
         *hotkey = new_hotkey.clone();
     }
 
-    // Clear held keys when config changes
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hotkey::clear_held_keys(&app_handle);
 
-    // Save to config file
     config::update(|config| config.hotkey = new_hotkey.clone())?;
 
     println!("[HOTKEY] Updated hotkey to: {}", new_hotkey.label);
@@ -288,7 +278,6 @@ async fn test_sidecar(app_handle: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 async fn get_local_ip() -> Result<String, String> {
-    // Connect a UDP socket to a public address to determine the local IP
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
     socket.connect("8.8.8.8:80").map_err(|e| e.to_string())?;
     let addr = socket.local_addr().map_err(|e| e.to_string())?;
@@ -348,7 +337,6 @@ fn get_platform() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Load config at startup
     let app_config = config::load_config();
     let app_state = AppState::new(app_config.hotkey);
 
@@ -356,14 +344,12 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
         .setup(|app| {
-            // A regular app's windows can't join another app's fullscreen Space, which hides the preview
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let app_handle = app.handle().clone();
             let app_config = config::load_config();
             let is_server_only = config::running_mode() == config::AppMode::ServerOnly;
-            // Headless CI run: no permissions, no window, no user to drive it.
             let is_e2e = e2e::is_enabled();
 
             if is_e2e {
@@ -371,9 +357,7 @@ pub fn run() {
                 e2e::spawn_watchdog();
             }
 
-            // Initialize system tray
             if is_e2e {
-                // Skipped: a status item needs a GUI session the runner may not have.
             } else if is_server_only {
                 let port = app_config
                     .server_port
@@ -383,7 +367,6 @@ pub fn run() {
                 tray::setup_tray(&app_handle)?;
             }
 
-            // Open settings window on launch
             if !is_e2e {
                 tray::show_settings(&app_handle);
             }
@@ -398,14 +381,12 @@ pub fn run() {
                     eprintln!("[PREVIEW] Failed to create overlay window: {}", e);
                 }
 
-                // Check accessibility permission before starting hotkey listener (macOS only)
                 #[cfg(target_os = "macos")]
                 if !text_insertion::check_accessibility_permission() {
                     println!("[HOTKEY] Accessibility permission not granted. Hotkey listener will not work.");
                     let _ = app_handle.emit("permission-required", ());
                 }
 
-                // Set up event tap on main run loop (no separate thread needed)
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 {
                     println!("[HOTKEY] Setting up event tap on main run loop...");
@@ -420,7 +401,6 @@ pub fn run() {
 
             updater::start(&app_handle);
 
-            // Initialize transcription backend (local sidecar, remote server, or serving the network)
             let handle_clone = app_handle.clone();
             let e2e_audio = e2e::audio_path();
             tauri::async_runtime::spawn(async move {
@@ -436,7 +416,6 @@ pub fn run() {
                         e2e::finish(1);
                     }
                 }
-                // After the sidecar, so the two model loads don't compete at launch
                 vocab::train_if_needed(&handle_clone);
 
                 if let Some(audio_path) = e2e_audio {
@@ -447,7 +426,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Hide window instead of closing it (keeps app running in menu bar)
             if let WindowEvent::CloseRequested { api, .. } = event {
                 window.hide().unwrap();
                 api.prevent_close();

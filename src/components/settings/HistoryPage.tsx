@@ -26,11 +26,9 @@ function timeAgo(atMs: number): string {
   return new Date(atMs).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-/** Whitespace stays its own token so the line can be put back together exactly */
 const tokenize = (text: string) => text.split(/(\s+)/).filter(Boolean);
 const isSpace = (token: string) => /^\s+$/.test(token);
 
-/** Splits "“Flatspy,”" into the word and the punctuation around it, which a fix keeps */
 function trimPunctuation(text: string) {
   const prefix = text.match(/^[^\p{L}\p{N}]*/u)?.[0] ?? "";
   const rest = text.slice(prefix.length);
@@ -128,7 +126,6 @@ function Row({
     });
   };
 
-  // A token fixed twice only teaches the spelling the line ended up with
   const learned = [
     ...new Set(
       draft?.fixes.filter((f) => f.learn && tokens.join("").includes(f.word)).map((f) => f.word),
@@ -168,11 +165,9 @@ function Row({
         <p className="flex-1 text-sm leading-relaxed select-text">
           {tokens.map((token, index) =>
             isSpace(token) ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: tokens have no identity beyond their position
               <span key={index}>{token}</span>
             ) : (
               <button
-                // biome-ignore lint/suspicious/noArrayIndexKey: tokens have no identity beyond their position
                 key={index}
                 type="button"
                 onClick={(e) => onSelect(index, e.shiftKey)}
@@ -233,7 +228,6 @@ function Row({
 
 export function HistoryPage({ mode }: { mode: NetworkMode }) {
   const { value: history, unreachable, reload } = useStored("history-changed", getHistory);
-  // Per row, so starting a fix in one line keeps the unsaved fixes in another
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [notice, setNotice] = useState<string | null>(null);
 

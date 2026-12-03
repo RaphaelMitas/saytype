@@ -1,11 +1,3 @@
-//! Custom words: the list, the user's voice examples of them, and the background training that
-//! teaches the model to spell them.
-//!
-//! Training runs the sidecar binary with `--train` as its own process, so dictation keeps
-//! working meanwhile. It writes vocab/head.safetensors, which the serving sidecar swaps in before
-//! its next transcription. head.json records what that head was trained on; whenever the words,
-//! examples or app version differ from it, the head is out of date and a new run gets scheduled.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
@@ -22,7 +14,6 @@ use crate::{audio, e2e, history, sidecar, storage, store, AppState};
 const MAX_WORDS: usize = 50;
 const MAX_WORD_CHARS: usize = 50;
 const DEBOUNCE: Duration = Duration::from_secs(20);
-/// Longer clips make a training step too large; matches MAX_EXAMPLE_SECONDS in the trainer
 const MAX_EXAMPLE_SECONDS: f32 = 15.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,11 +23,9 @@ pub enum Source {
     Recorded,
 }
 
-/// Belongs to every word its sentence mentions, since it teaches all of them
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Example {
     pub id: String,
-    /// What was said, with the words spelled right
     pub text: String,
     pub source: Source,
 }
@@ -45,7 +34,6 @@ pub struct Example {
 pub struct WordView {
     word: String,
     say_as: Option<String>,
-    /// Whether the head in use was trained on this word as it is now
     learned: bool,
     examples: Vec<Example>,
 }
@@ -54,19 +42,13 @@ pub struct WordView {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
     Idle,
-    /// Edited; training starts once the edits settle
     Waiting,
-    Training {
-        progress: f32,
-    },
-    Failed {
-        message: String,
-    },
+    Training { progress: f32 },
+    Failed { message: String },
 }
 
 struct Trainer {
     status: Status,
-    /// Bumped by every edit and run, so stale debounce timers and finished runs stand down
     generation: u64,
     child: Option<(Child, Instant)>,
 }
@@ -93,7 +75,6 @@ pub fn vocab_dir() -> Result<PathBuf, String> {
     Ok(config::data_dir()?.join("vocab"))
 }
 
-/// E2E runs keep the base model, so their result doesn't depend on what this Mac learned
 pub fn serving_args() -> Result<Vec<std::ffi::OsString>, String> {
     if e2e::is_enabled() {
         return Ok(Vec::new());
@@ -125,7 +106,6 @@ fn read_examples(vocab: &Path) -> Vec<Example> {
     storage::read_json(&examples_index(vocab))
 }
 
-/// The audio of an example that is in the index; ids come from the frontend or the network
 fn known_example(vocab: &Path, id: &str) -> Result<PathBuf, String> {
     if read_examples(vocab).iter().any(|e| e.id == id) {
         Ok(example_audio(vocab, id))
@@ -134,8 +114,6 @@ fn known_example(vocab: &Path, id: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Everything a head depends on. The app version is in it because a new sidecar may train
-/// differently, and retraining after an update takes seconds.
 fn spec(words: &[Word], examples: &[Example]) -> Value {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -157,7 +135,6 @@ fn trained_spec(vocab: &Path) -> Option<Value> {
 
 fn needs_training(vocab: &Path, words: &[Word]) -> bool {
     match trained_spec(vocab) {
-        // A head without a spec is left over from an interrupted run
         None => !words.is_empty() || head_file(vocab).exists(),
         Some(trained) => trained != spec(words, &read_examples(vocab)),
     }
@@ -167,7 +144,6 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whole-word, ignoring case and spacing, so "Saytype's" counts and "Saytypes" doesn't
 fn mentions(text: &str, word: &str) -> bool {
     let text = collapse_whitespace(text).to_lowercase();
     let word = collapse_whitespace(word).to_lowercase();
@@ -231,7 +207,6 @@ fn clean_word(word: &str, words: &[Word]) -> Result<String, String> {
     Ok(word)
 }
 
-/// The trained head lives where transcription runs, so a client has nothing to train
 fn available() -> bool {
     config::running_mode() != AppMode::ClientOnly && !e2e::is_enabled()
 }
@@ -243,9 +218,6 @@ fn set_status(app_handle: &tauri::AppHandle, trainer: &mut Trainer, status: Stat
     }
 }
 
-/// SIGTERM, since the PyInstaller bootloader passes it on to the trainer while SIGKILL would leave
-/// the trainer running. Not in the first moments, when the bootloader is still unpacking and
-/// would leave its temp dir behind.
 fn terminate(child: &mut Child, spawned: Instant) {
     let unpacked = spawned + Duration::from_millis(1500);
     std::thread::sleep(unpacked.saturating_duration_since(Instant::now()));
@@ -257,7 +229,6 @@ fn terminate(child: &mut Child, spawned: Instant) {
     let _ = child.kill();
 }
 
-/// Waits off the caller's thread, which is often the UI's
 fn stop_child(trainer: &mut Trainer) {
     let Some((mut child, spawned)) = trainer.child.take() else {
         return;
@@ -276,7 +247,6 @@ fn stop_child(trainer: &mut Trainer) {
     });
 }
 
-/// After any edit: a run in progress is training the old list, so it stops
 fn changed(app_handle: &tauri::AppHandle) {
     if !available() {
         return;
@@ -289,7 +259,6 @@ fn changed(app_handle: &tauri::AppHandle) {
     let mut trainer = lock_trainer();
     trainer.generation += 1;
     stop_child(&mut trainer);
-    // An empty list has nothing to learn, so its head goes now instead of after the debounce
     if words.is_empty() || !needs_training(&vocab, &words) {
         drop(trainer);
         train_if_needed(app_handle);
@@ -316,7 +285,6 @@ pub fn train_if_needed(app_handle: &tauri::AppHandle) {
         return;
     };
     let mut trainer = lock_trainer();
-    // Edits stop stale runs, so a run still going is training the current list
     if trainer.child.is_some() {
         return;
     }
@@ -346,7 +314,6 @@ fn start(app_handle: &tauri::AppHandle, trainer: &mut Trainer, vocab: &Path) -> 
     if words.is_empty() {
         let _ = std::fs::remove_file(&head);
         let _ = std::fs::remove_file(head_meta(vocab));
-        // No run will prune it, and it holds features of the user's recordings
         let _ = std::fs::remove_dir_all(vocab.join("cache"));
         set_status(app_handle, trainer, Status::Idle);
         return Ok(());
@@ -410,8 +377,6 @@ fn start(app_handle: &tauri::AppHandle, trainer: &mut Trainer, vocab: &Path) -> 
 
         let mut trainer = lock_trainer();
         if trainer.generation != generation {
-            // Superseded, but if it wrote its head after being stopped and nothing newer is
-            // running, that head is stale; checking again retrains or removes it
             let idle = trainer.child.is_none() && trainer.status == Status::Idle;
             drop(trainer);
             if idle {
@@ -470,7 +435,6 @@ pub fn get_vocab_status() -> Status {
     let outdated = || {
         available() && vocab_dir().is_ok_and(|v| needs_training(&v, &config::load_config().words))
     };
-    // Until the launch run starts, e.g. after an update, report an outdated head as Waiting, not Idle
     if trainer.status == Status::Idle && trainer.child.is_none() && outdated() {
         Status::Waiting
     } else {
@@ -488,7 +452,6 @@ pub fn add_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordVie
     current_views()
 }
 
-/// Examples go with the word unless another listed word still uses them
 pub fn remove_word(app_handle: &tauri::AppHandle, word: &str) -> Result<Vec<WordView>, String> {
     let _editing = lock_examples();
     let words = config::try_update(|config| {
@@ -560,7 +523,6 @@ pub async fn start_example_recording(state: tauri::State<'_, AppState>) -> Resul
     audio::start_recording().inspect_err(|_| RECORDING_EXAMPLE.store(false, Ordering::SeqCst))
 }
 
-/// The flag clears only once the recorder stopped, so a hotkey press can't restart it first
 fn stop_example_recording() -> Result<PathBuf, String> {
     if !RECORDING_EXAMPLE.load(Ordering::SeqCst) {
         return Err("Not recording".to_string());
@@ -649,7 +611,6 @@ pub fn teach_from_history(
     text: &str,
     words: Vec<String>,
 ) -> Result<Taught, String> {
-    // A word fixed twice in the draft only counts in the spelling the line ended up with
     let words: Vec<&String> = words.iter().filter(|w| mentions(text, w)).collect();
     let recording = audio::decode_wav(&history::recording(id)?)?;
     let _editing = lock_examples();
@@ -657,7 +618,6 @@ pub fn teach_from_history(
         let mut added = 0;
         for word in &words {
             match find_word(&config.words, word) {
-                // The example would teach the other spelling
                 Some(listed) if listed.word != collapse_whitespace(word) => {
                     return Err(format!(
                         "{} is in your words as {}. Fix it with that spelling.",
@@ -688,8 +648,6 @@ pub fn teach_from_history(
     Ok(Taught { example_saved })
 }
 
-/// Closing this Mac's Settings means its own edits are done. Closing only
-/// hides the window, so a recording the user walked away from has to be stopped here.
 pub fn settings_closed(app_handle: &tauri::AppHandle) {
     cancel_example_recording(app_handle.clone());
     train_if_needed(app_handle);
@@ -794,7 +752,6 @@ mod tests {
         assert!(!needs_training(&vocab, &[]));
         assert!(needs_training(&vocab, &words));
 
-        // As Python's json.dumps writes it: its own key order, say_as as null
         let meta = format!(
             r#"{{"trained_at": 1.5, "spec": {{"words": [{{"say_as": null, "word": "Flatsby"}}], "examples": [], "version": "{}"}}}}"#,
             env!("CARGO_PKG_VERSION")

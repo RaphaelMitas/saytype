@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "check": "biome check && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings && ruff format --check sidecar/ tests/ && ruff check sidecar/ tests/",
+    "check": "node scripts/check-comments.mjs && biome check && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings && ruff format --check sidecar/ tests/ && ruff check sidecar/ tests/",
     "check:fix": "biome check --write && cargo fmt --manifest-path src-tauri/Cargo.toml && ruff format sidecar/ tests/ && ruff check --fix sidecar/ tests/",
     "typecheck": "tsc --noEmit && cargo check --manifest-path src-tauri/Cargo.toml && pyright",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",

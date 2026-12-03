@@ -7,7 +7,7 @@ use rubato::{Fft, FixedSync, Resampler};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
-pub const TARGET_SAMPLE_RATE: u32 = 16000; // 16kHz for Whisper/Parakeet
+pub const TARGET_SAMPLE_RATE: u32 = 16000;
 
 const WAV_SPEC: WavSpec = WavSpec {
     channels: 1,
@@ -16,7 +16,6 @@ const WAV_SPEC: WavSpec = WavSpec {
     sample_format: hound::SampleFormat::Int,
 };
 
-/// Push-to-talk recorder using native CPAL for audio capture
 pub struct PushToTalkRecorder {
     stream: Option<Stream>,
     samples: Arc<StdMutex<Vec<f32>>>,
@@ -24,8 +23,6 @@ pub struct PushToTalkRecorder {
     output_path: String,
 }
 
-// SAFETY: Stream is not Send/Sync but we ensure it's only accessed from the thread that created it
-// The Mutex ensures exclusive access to the recorder state
 unsafe impl Send for PushToTalkRecorder {}
 
 impl PushToTalkRecorder {
@@ -39,7 +36,6 @@ impl PushToTalkRecorder {
     }
 
     pub fn start(&mut self) -> Result<(), String> {
-        // Generate unique output path
         let timestamp = crate::storage::now_millis();
         self.output_path = std::env::temp_dir()
             .join(format!(
@@ -50,29 +46,24 @@ impl PushToTalkRecorder {
             .to_string_lossy()
             .to_string();
 
-        // Get default input device
         let host = cpal::default_host();
         let device = host
             .default_input_device()
             .ok_or("No input device available")?;
 
-        // Get device's native config
         let config = device
             .default_input_config()
             .map_err(|e| format!("Failed to get input config: {}", e))?;
 
         self.sample_rate = config.sample_rate();
 
-        // Clear the sample buffer
         {
             let mut samples = self.samples.lock().map_err(|e| e.to_string())?;
             samples.clear();
         }
 
-        // Clone Arc for the callback
         let samples = Arc::clone(&self.samples);
 
-        // Build input stream based on sample format
         let stream = match config.sample_format() {
             SampleFormat::F32 => {
                 let samples_clone = Arc::clone(&samples);
@@ -98,7 +89,6 @@ impl PushToTalkRecorder {
                         config.into(),
                         move |data: &[i16], _: &cpal::InputCallbackInfo| {
                             if let Ok(mut buffer) = samples_clone.lock() {
-                                // Convert i16 to f32
                                 for &sample in data {
                                     buffer.push(sample as f32 / i16::MAX as f32);
                                 }
@@ -118,7 +108,6 @@ impl PushToTalkRecorder {
                         config.into(),
                         move |data: &[u16], _: &cpal::InputCallbackInfo| {
                             if let Ok(mut buffer) = samples_clone.lock() {
-                                // Convert u16 to f32 (centered at 0)
                                 for &sample in data {
                                     let normalized = (sample as f32 - 32768.0) / 32768.0;
                                     buffer.push(normalized);
@@ -137,7 +126,6 @@ impl PushToTalkRecorder {
             }
         };
 
-        // Start recording
         stream
             .play()
             .map_err(|e| format!("Failed to start recording: {}", e))?;
@@ -147,17 +135,14 @@ impl PushToTalkRecorder {
     }
 
     pub fn stop(&mut self) -> Result<String, String> {
-        // Stop and drop the stream
         if let Some(stream) = self.stream.take() {
             drop(stream);
         } else {
             return Err("No recording in progress".to_string());
         }
 
-        // Small delay to ensure all samples are collected
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        // Take samples from buffer
         let samples = {
             let mut buffer = self.samples.lock().map_err(|e| e.to_string())?;
             std::mem::take(&mut *buffer)
@@ -165,7 +150,6 @@ impl PushToTalkRecorder {
 
         write_recording(&self.output_path, &samples, self.sample_rate)?;
 
-        // Verify file was created
         if !std::path::Path::new(&self.output_path).exists() {
             return Err("WAV file was not created".to_string());
         }
@@ -222,7 +206,6 @@ mod resample_tests {
     }
 }
 
-/// Resample audio from source_rate to target_rate using rubato
 fn resample_audio(samples: &[f32], source_rate: u32, target_rate: u32) -> Result<Vec<f32>, String> {
     if source_rate == target_rate {
         return Ok(samples.to_vec());
@@ -231,8 +214,8 @@ fn resample_audio(samples: &[f32], source_rate: u32, target_rate: u32) -> Result
     let mut resampler = Fft::<f32>::new(
         source_rate as usize,
         target_rate as usize,
-        1024, // chunk_size
-        1,    // mono
+        1024,
+        1,
         FixedSync::Both,
     )
     .map_err(|e| format!("Failed to create resampler: {}", e))?;
@@ -321,7 +304,6 @@ pub fn seconds(samples: &[i16]) -> f32 {
     samples.len() as f32 / TARGET_SAMPLE_RATE as f32
 }
 
-// Global recorder using std Mutex for thread-safety
 lazy_static::lazy_static! {
     pub static ref PTT_RECORDER: StdMutex<PushToTalkRecorder> = StdMutex::new(PushToTalkRecorder::new());
 }
@@ -336,7 +318,6 @@ pub fn stop_recording() -> Result<String, String> {
     recorder.stop()
 }
 
-/// Shares the buffer of a running recording so readers don't hold the recorder lock.
 fn live_samples() -> Option<(Arc<StdMutex<Vec<f32>>>, u32)> {
     let recorder = PTT_RECORDER.lock().ok()?;
     recorder.stream.as_ref()?;
@@ -362,7 +343,6 @@ fn write_recording(path: &str, samples: &[f32], sample_rate: u32) -> Result<(), 
     )
 }
 
-/// Loudness of the last 50ms on a 0..1 scale over -40dB..-10dB, where speech mostly sits.
 pub fn recording_level() -> Option<f32> {
     let (samples, sample_rate) = live_samples()?;
     let samples = samples.lock().ok()?;
@@ -383,11 +363,9 @@ pub enum MicPermission {
     Granted,
     Denied,
     Undetermined,
-    /// The app that launched Saytype can't grant microphone access, e.g. an editor's terminal.
     Blocked,
 }
 
-/// macOS keeps reporting NotDetermined after a blocked prompt, so remember it.
 #[cfg(target_os = "macos")]
 static MIC_PROMPT_BLOCKED: AtomicBool = AtomicBool::new(false);
 
@@ -419,7 +397,6 @@ pub async fn request_microphone_permission() -> MicPermission {
     #[cfg(target_os = "macos")]
     {
         let _ = ask_for_microphone().recv().await;
-        // A refused prompt records Denied; a launcher that can't prompt records nothing.
         if microphone_permission() == MicPermission::Undetermined {
             MIC_PROMPT_BLOCKED.store(true, Ordering::Relaxed);
         }
@@ -436,7 +413,6 @@ fn audio_media_type() -> Option<&'static objc2_av_foundation::AVMediaType> {
     unsafe { objc2_av_foundation::AVMediaTypeAudio }
 }
 
-/// Returns a receiver instead of awaiting, so the non-Send block is gone before the await.
 #[cfg(target_os = "macos")]
 fn ask_for_microphone() -> tokio::sync::mpsc::UnboundedReceiver<()> {
     use objc2_av_foundation::AVCaptureDevice;
@@ -453,7 +429,6 @@ fn ask_for_microphone() -> tokio::sync::mpsc::UnboundedReceiver<()> {
 #[cfg(target_os = "macos")]
 static PLAYBACK: StdMutex<Option<std::process::Child>> = StdMutex::new(None);
 
-/// One sound at a time: a new clip or word cuts off the one still playing
 fn play(command: &mut std::process::Command) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -484,7 +459,6 @@ pub fn speak(text: &str) -> Result<(), String> {
     play(std::process::Command::new("say").arg("--").arg(text))
 }
 
-/// Play a sound when recording starts
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn play_start_sound() {
     #[cfg(target_os = "macos")]
@@ -500,7 +474,6 @@ pub fn play_start_sound() {
     }
 }
 
-/// Play a sound when recording stops
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn play_stop_sound() {
     #[cfg(target_os = "macos")]
@@ -516,7 +489,6 @@ pub fn play_stop_sound() {
     }
 }
 
-/// Play a sound when hotkey pressed but app is busy/loading
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn play_busy_sound() {
     #[cfg(target_os = "macos")]

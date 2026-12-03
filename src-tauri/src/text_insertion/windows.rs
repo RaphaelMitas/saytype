@@ -14,7 +14,6 @@ const RESTORE_AFTER: Duration = Duration::from_secs(1);
 
 static PASTE: Mutex<()> = Mutex::new(());
 
-/// Waits ~1 s before restoring the clipboard; never call on the main thread.
 pub fn insert_text(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
     let _serialized = PASTE.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -38,7 +37,6 @@ pub fn insert_text(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
         (VK_V, true),
         (VK_CONTROL, true),
     ]) {
-        // the copy above is excluded from clipboard history
         let _ = clipboard.set_text(text);
         return Err(format!("{e}; transcript left on the clipboard"));
     }
@@ -52,7 +50,6 @@ pub fn insert_text(app: &tauri::AppHandle, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The hotkey's modifiers can still read as held right after release.
 fn release_hotkey_modifiers(app: &tauri::AppHandle) {
     let keycodes = match app.try_state::<crate::AppState>() {
         Some(state) => match state.current_hotkey.lock() {

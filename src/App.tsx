@@ -26,7 +26,6 @@ function App() {
         checkPermissions(),
         getHotkeyLabel(),
       ]);
-      // Server Only mode needs no local permissions
       if (network.mode !== "server_only" && missingPermissions(permissions, platform).length > 0) {
         setShowOnboarding(true);
       }

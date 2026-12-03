@@ -175,7 +175,6 @@ function ExampleRecorder({
   const mounted = useRef(false);
   const prompt = examplePrompt(word, attempt);
 
-  // Leaving the page mid-recording would otherwise keep the microphone open
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -184,7 +183,6 @@ function ExampleRecorder({
     };
   }, []);
 
-  // Closing Settings stops the recording on the Rust side
   useTauriEvent("example-recording-cancelled", () => {
     recordingRef.current = false;
     setRecording(false);

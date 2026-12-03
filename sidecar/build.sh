@@ -1,5 +1,4 @@
 #!/bin/bash
-# Build the transcription server sidecar
 
 set -e
 
@@ -9,7 +8,6 @@ OUTPUT_DIR="$PROJECT_ROOT/src-tauri/binaries"
 
 echo "Building transcription server sidecar..."
 
-# Matches CI. Python 3.10 caps scipy at 1.15, whose wheels macOS 27 refuses to load.
 PYTHON=python3.14
 
 if [ ! -x "$SCRIPT_DIR/venv/bin/$PYTHON" ]; then
@@ -18,15 +16,12 @@ if [ ! -x "$SCRIPT_DIR/venv/bin/$PYTHON" ]; then
     "$PYTHON" -m venv "$SCRIPT_DIR/venv"
 fi
 
-# Activate virtual environment
 source "$SCRIPT_DIR/venv/bin/activate"
 
-# Install dependencies
 echo "Installing dependencies..."
 pip install --upgrade pip
 pip install -r "$SCRIPT_DIR/requirements.txt"
 
-# Build with PyInstaller
 echo "Building executable with PyInstaller..."
 cd "$SCRIPT_DIR"
 pyinstaller \
@@ -43,8 +38,6 @@ pyinstaller \
     --collect-all=parakeet_mlx \
     transcribe_server.py
 
-# Tauri expects binaries with target triple suffix
-# Get the current target triple
 TARGET_TRIPLE=$(rustc -vV | grep host | awk '{print $2}')
 BINARY_PATH="$OUTPUT_DIR/transcribe-server"
 FINAL_PATH="$OUTPUT_DIR/transcribe-server-$TARGET_TRIPLE"

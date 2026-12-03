@@ -1,6 +1,3 @@
-//! Recent dictations with their audio, so a misheard word can be fixed later and the
-//! recording can teach the model the user's own voice.
-
 use crate::config::{self, AppConfig, AppMode};
 use crate::{storage, store};
 use serde::{Deserialize, Serialize};
@@ -9,7 +6,6 @@ use std::sync::{Mutex, MutexGuard};
 
 const LIMIT: usize = 50;
 
-/// A dictation finishing can land while the History page edits the index
 static LOCK: Mutex<()> = Mutex::new(());
 
 fn lock() -> MutexGuard<'static, ()> {
@@ -95,7 +91,6 @@ fn keeps(config: &AppConfig) -> bool {
     }
 }
 
-/// Takes over a finished dictation's recording
 pub fn keep(app_handle: &tauri::AppHandle, audio: &Path, text: &str, sender: Option<&str>) {
     let _guard = lock();
     if !keeps(&config::load_config()) {
@@ -107,7 +102,6 @@ pub fn keep(app_handle: &tauri::AppHandle, audio: &Path, text: &str, sender: Opt
     }
 }
 
-/// Ids come from the frontend or the network, so only ones in the index become paths
 fn known_recording(dir: &Path, id: &str) -> Result<PathBuf, String> {
     if entries(dir).iter().any(|entry| entry.id == id) {
         Ok(audio_path(dir, id))

@@ -8,11 +8,9 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::insert_text;
 
-/// Check if accessibility permission is granted
 pub fn check_accessibility_permission() -> bool {
     #[cfg(target_os = "macos")]
     {
-        // Use the official macOS API for checking accessibility trust
         #[link(name = "ApplicationServices", kind = "framework")]
         extern "C" {
             fn AXIsProcessTrusted() -> bool;
@@ -26,9 +24,6 @@ pub fn check_accessibility_permission() -> bool {
     }
 }
 
-/// Check if input monitoring permission is granted using IOHIDRequestAccess.
-/// This API both checks and requests Input Monitoring permission.
-/// Returns true if permission is granted.
 pub fn check_input_monitoring_permission() -> bool {
     #[cfg(target_os = "macos")]
     {

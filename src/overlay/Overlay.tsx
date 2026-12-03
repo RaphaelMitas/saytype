@@ -63,10 +63,8 @@ function reduce(view: View, event: OverlayEvent): View {
         startedAt: Date.now(),
       };
     case "live": {
-      // A pass that was in flight on release can land after "finishing"
       if (!isRecording(view.phase)) return view;
       const words = event.text.split(/\s+/).filter(Boolean);
-      // Words the last two passes agree on are unlikely to change again
       const settled = sharedPrefix(view.lastWords, words);
       return {
         ...view,
@@ -81,7 +79,6 @@ function reduce(view: View, event: OverlayEvent): View {
     case "failed":
       return { ...view, phase: "failed", message: event.message };
     case "hidden":
-      // Keep the outcome on screen while it fades out
       return { ...view, visible: false };
     default:
       return { ...view, phase: event.phase };
@@ -99,18 +96,17 @@ function useElapsedSeconds(startedAt: number, running: boolean): number {
   return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-function useOverflow(content: string) {
+function useOverflow() {
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLSpanElement>(null);
   const [overflowing, setOverflowing] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the text changes
   useLayoutEffect(() => {
     if (!outer.current || !inner.current) return;
     setOverflowing(
       inner.current.offsetWidth > outer.current.clientWidth ||
         inner.current.offsetHeight > outer.current.clientHeight,
     );
-  }, [content]);
+  });
   return { outer, inner, overflowing };
 }
 
@@ -163,7 +159,7 @@ function Panel({ view, level }: { view: View; level: number }) {
           : recording
             ? "Listening…"
             : "Transcribing…";
-  const { outer, inner, overflowing } = useOverflow(placeholder ?? view.settled + view.unsettled);
+  const { outer, inner, overflowing } = useOverflow();
 
   return (
     <div
@@ -219,8 +215,7 @@ function Panel({ view, level }: { view: View; level: number }) {
 
 function Compact({ view, level }: { view: View; level: number }) {
   const recording = isRecording(view.phase);
-  // The meter gives way to a narrower spinner on release, so the text gets room
-  const { outer, inner, overflowing } = useOverflow(`${recording}${view.settled}${view.unsettled}`);
+  const { outer, inner, overflowing } = useOverflow();
 
   const label =
     view.phase === "pasted"
