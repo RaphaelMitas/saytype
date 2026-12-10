@@ -6,6 +6,14 @@ inputs:
     description: "Git tag for version sync (optional, skipped if empty)"
     required: false
     default: ""
+  rust-cache:
+    description: "Reuse compiled Rust dependencies from the Actions cache"
+    required: false
+    default: "false"
+  tauri-args:
+    description: "Extra arguments for tauri build"
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -25,6 +33,12 @@ runs:
 
     - name: Setup Rust toolchain
       uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Rust build
+      if: inputs.rust-cache == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
 
     - name: Select newest stable Xcode
       shell: bash
@@ -47,4 +61,4 @@ runs:
       shell: bash
       env:
         SAYTYPE_REQUIRE_FOUNDATION_MODELS: "1"
-      run: pnpm tauri build
+      run: pnpm tauri build ${{ inputs.tauri-args }}
