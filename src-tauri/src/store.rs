@@ -41,7 +41,6 @@ pub fn changes() -> broadcast::Receiver<Change> {
 }
 
 pub fn notify(app_handle: &tauri::AppHandle, event: &str, payload: impl Serialize) {
-    let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
     let _ = app_handle.emit(event, &payload);
     share(event, payload);
 }

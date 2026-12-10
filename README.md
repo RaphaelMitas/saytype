@@ -35,7 +35,7 @@ Push-to-talk dictation for macOS. Hold a key, talk, let go, and the text lands a
 
 **Runs one Mac as a server.** Put a Mac in Server mode and other machines on your network send their audio to it. That includes Windows PCs, which run Saytype as a client, and Home Assistant, which gets the model trained on your words as its speech-to-text engine. History and Words live on the server, and every client shows and edits that one copy, so a word fixed on any machine teaches all of them.
 
-It also updates itself in the background and installs the update when you restart or quit. A server installs its update when a client asks for it on the About page, so a Mac you don't sit at stays current too.
+It also updates itself in the background and installs the update when you restart or quit. A Mac in Server mode does the same, and anyone at a client can install the server's update from the client's About page, so a Mac you don't sit at stays current too.
 
 ## Installation
 
