@@ -83,11 +83,24 @@ function UpdateSection({
 
 function ServerUpdateSection() {
   const { value: update, unreachable } = useStored("server-update-status", getServerUpdateStatus);
+  const [restartedFrom, setRestartedFrom] = useState<UpdateStatus | null>(null);
+  const restarting = update !== null && update === restartedFrom;
+
+  const restart = async () => {
+    await installServerUpdate();
+    setRestartedFrom(update);
+  };
 
   return (
     <div className="mt-3 flex flex-col items-center gap-2 border-t pt-4">
       <h2 className="text-sm font-medium">Server</h2>
-      {unreachable && <p className="text-xs text-destructive">{unreachable}</p>}
+      {unreachable && restarting && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <LoaderCircle className="size-3 animate-spin" />
+          The server is restarting…
+        </p>
+      )}
+      {unreachable && !restarting && <p className="text-xs text-destructive">{unreachable}</p>}
       {!unreachable && update?.state === "disabled" && (
         <p className="text-xs text-muted-foreground">The server doesn't update itself.</p>
       )}
@@ -96,7 +109,7 @@ function ServerUpdateSection() {
           key={update.state}
           update={update}
           onCheck={checkServerForUpdates}
-          onRestart={{ label: "Restart Server to Update", run: installServerUpdate }}
+          onRestart={{ label: "Restart Server to Update", run: restart }}
         />
       )}
     </div>
