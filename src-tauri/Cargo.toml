@@ -27,7 +27,7 @@ socket2 = "0.6"
 
 lazy_static = "1.5"
 
-tauri-plugin-updater = { git = "https://github.com/tauri-apps/plugins-workspace", rev = "ba98bfadc4c868c9a7e1a226c83af528e1f11b89", version = "2.14.0" }
+tauri-plugin-updater = "2.14.1"
 plist = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -42,7 +42,7 @@ block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 arboard = "3"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_System_DataExchange",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
