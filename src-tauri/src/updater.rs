@@ -54,9 +54,14 @@ pub fn status() -> UpdateStatus {
     STATE.lock().unwrap().status.clone()
 }
 
+fn publish(app: &AppHandle, status: UpdateStatus) {
+    let _ = app.emit("update-status", &status);
+    crate::store::share("server-update-status", status);
+}
+
 fn set_status(app: &AppHandle, status: UpdateStatus) {
     STATE.lock().unwrap().status = status.clone();
-    let _ = app.emit("update-status", status);
+    publish(app, status);
 }
 
 pub fn start(app: &AppHandle) {
@@ -85,7 +90,7 @@ pub async fn check_and_download(app: &AppHandle) {
         }
         state.status = UpdateStatus::Checking;
     }
-    let _ = app.emit("update-status", UpdateStatus::Checking);
+    publish(app, UpdateStatus::Checking);
 
     match download(app).await {
         Ok(Some(pending)) => {
@@ -148,10 +153,15 @@ async fn download(app: &AppHandle) -> Result<Option<Pending>, Box<dyn Error>> {
     Ok(Some(Pending { update, archive }))
 }
 
+fn take_pending() -> Option<Pending> {
+    STATE.lock().unwrap().pending.take()
+}
+
 pub fn install_pending() -> Result<(), String> {
-    let Some(Pending { update, archive }) = STATE.lock().unwrap().pending.take() else {
-        return Ok(());
-    };
+    take_pending().map_or(Ok(()), install_downloaded)
+}
+
+fn install_downloaded(Pending { update, archive }: Pending) -> Result<(), String> {
     let result = install(&update, &archive).map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&archive);
     if let Err(e) = &result {
@@ -180,11 +190,21 @@ fn installed_version() -> Option<String> {
         .map(|info| info.version)
 }
 
-pub fn install_and_restart(app: &AppHandle) {
-    if let Err(message) = install_pending() {
-        set_status(app, UpdateStatus::Error { message });
-        crate::tray::set_update_ready(app, None);
-        return;
+pub fn restart_to_update(app: &AppHandle) -> Result<(), String> {
+    if !matches!(status(), UpdateStatus::Ready { .. }) {
+        return Err("No update is ready to install".to_string());
     }
-    crate::relaunch()
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let Some(pending) = take_pending() else {
+            return;
+        };
+        if let Err(message) = install_downloaded(pending) {
+            set_status(&handle, UpdateStatus::Error { message });
+            crate::tray::set_update_ready(&handle, None);
+            return;
+        }
+        crate::relaunch()
+    })
+    .map_err(|e| e.to_string())
 }

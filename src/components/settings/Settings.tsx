@@ -20,6 +20,7 @@ import { HotkeyPage } from "@/components/settings/HotkeyPage";
 import { ModePage } from "@/components/settings/ModePage";
 import { PageHeader } from "@/components/settings/PageHeader";
 import { PostProcessingPage } from "@/components/settings/PostProcessingPage";
+import { RestartButton } from "@/components/settings/RestartButton";
 import { WordsPage } from "@/components/settings/WordsPage";
 import { Button } from "@/components/ui/button";
 import { missingPermissions, type Platform, usePermissions } from "@/hooks/usePermissions";
@@ -159,32 +160,22 @@ export function Settings({ platform, runningNetwork, hotkey, onHotkeyChange }: S
             />
           </>
         )}
-        {page === "about" && <AboutPage platform={platform} update={update} />}
+        {page === "about" && (
+          <AboutPage platform={platform} mode={runningNetwork.mode} update={update} />
+        )}
       </div>
     </div>
   );
 }
 
 function UpdateReadyCard({ version }: { version: string }) {
-  const [restarting, setRestarting] = useState(false);
-
-  const restart = () => {
-    setRestarting(true);
-    installUpdate().catch((error) => {
-      console.error(error);
-      setRestarting(false);
-    });
-  };
-
   return (
     <div className="mb-2 flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/10 p-2.5">
       <div>
         <div className="text-sm font-medium">Update ready</div>
         <div className="text-xs text-muted-foreground">Saytype {version}</div>
       </div>
-      <Button size="sm" disabled={restarting} onClick={restart}>
-        {restarting ? "Restarting…" : "Restart to Update"}
-      </Button>
+      <RestartButton label="Restart to Update" restart={installUpdate} onError={console.error} />
     </div>
   );
 }

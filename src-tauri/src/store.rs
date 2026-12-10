@@ -9,7 +9,7 @@ use tauri::Emitter;
 use tokio::sync::broadcast;
 
 use crate::config::{load_config, running_mode, AppMode};
-use crate::{audio, history, vocab, wyoming};
+use crate::{audio, history, updater, vocab, wyoming};
 
 pub struct Reply {
     pub value: Value,
@@ -22,7 +22,17 @@ pub struct Change {
     pub payload: Value,
 }
 
-pub const CHANGE_EVENTS: [&str; 3] = ["history-changed", "words-changed", "vocab-status"];
+pub const CHANGE_EVENTS: [&str; 4] = [
+    "history-changed",
+    "words-changed",
+    "vocab-status",
+    "server-update-status",
+];
+
+pub const REFETCHED_FROM_THE_SERVER: [&str; 3] =
+    ["history-changed", "words-changed", "server-update-status"];
+
+pub const UNKNOWN_COMMAND: &str = "Saytype doesn't know the command";
 
 static CHANGES: LazyLock<broadcast::Sender<Change>> = LazyLock::new(|| broadcast::channel(64).0);
 
@@ -31,11 +41,14 @@ pub fn changes() -> broadcast::Receiver<Change> {
 }
 
 pub fn notify(app_handle: &tauri::AppHandle, event: &str, payload: impl Serialize) {
-    let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
     let _ = app_handle.emit(event, &payload);
+    share(event, payload);
+}
+
+pub fn share(event: &str, payload: impl Serialize) {
     let _ = CHANGES.send(Change {
         event: event.to_string(),
-        payload,
+        payload: serde_json::to_value(payload).unwrap_or(Value::Null),
     });
 }
 
@@ -97,7 +110,16 @@ fn run(
             vocab::train_if_needed(app_handle);
             value(())
         }
-        _ => Err(format!("Saytype doesn't know the command {command}")),
+        "get_update_status" => value(updater::status()),
+        "check_for_updates" => {
+            let app_handle = app_handle.clone();
+            tauri::async_runtime::spawn(
+                async move { updater::check_and_download(&app_handle).await },
+            );
+            value(())
+        }
+        "install_update" => value(updater::restart_to_update(app_handle)?),
+        _ => Err(format!("{UNKNOWN_COMMAND} {command}")),
     }
 }
 

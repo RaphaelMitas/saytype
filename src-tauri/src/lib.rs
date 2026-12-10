@@ -173,10 +173,7 @@ async fn check_for_updates(app_handle: tauri::AppHandle) {
 
 #[tauri::command]
 fn install_update(app_handle: tauri::AppHandle) -> Result<(), String> {
-    let handle = app_handle.clone();
-    app_handle
-        .run_on_main_thread(move || updater::install_and_restart(&handle))
-        .map_err(|e| e.to_string())
+    updater::restart_to_update(&app_handle)
 }
 
 #[tauri::command]
