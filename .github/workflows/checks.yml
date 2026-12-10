@@ -115,7 +115,7 @@ jobs:
       - name: Build macOS app
         uses: ./.github/actions/build-macos
 
-      - name: E2E — sidecar protocol and transcription
+      - name: E2E — sidecar trains and applies custom words
         timeout-minutes: 25
         run: |
           TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
