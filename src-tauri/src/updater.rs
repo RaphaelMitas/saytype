@@ -191,16 +191,20 @@ fn installed_version() -> Option<String> {
 }
 
 pub fn restart_to_update(app: &AppHandle) -> Result<(), String> {
-    let pending = take_pending().ok_or_else(|| "No update is ready to install".to_string())?;
-    let app = app.clone();
-    app.clone()
-        .run_on_main_thread(move || {
-            if let Err(message) = install_downloaded(pending) {
-                set_status(&app, UpdateStatus::Error { message });
-                crate::tray::set_update_ready(&app, None);
-                return;
-            }
-            crate::relaunch()
-        })
-        .map_err(|e| e.to_string())
+    if !matches!(status(), UpdateStatus::Ready { .. }) {
+        return Err("No update is ready to install".to_string());
+    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let Some(pending) = take_pending() else {
+            return;
+        };
+        if let Err(message) = install_downloaded(pending) {
+            set_status(&handle, UpdateStatus::Error { message });
+            crate::tray::set_update_ready(&handle, None);
+            return;
+        }
+        crate::relaunch()
+    })
+    .map_err(|e| e.to_string())
 }

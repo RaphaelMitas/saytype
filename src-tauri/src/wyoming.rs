@@ -390,8 +390,7 @@ pub fn serve(listeners: [TcpListener; 2], server: Server) {
 pub enum ClientError {
     Unreachable(String),
     NotSaytype2,
-    NoSharedStore,
-    TooOldForThis,
+    ServerTooOld,
     Refused(String),
     Lost(String),
 }
@@ -406,11 +405,7 @@ impl std::fmt::Display for ClientError {
                 )
             }
             Self::NotSaytype2 => write!(f, "Not a Saytype 2 server. Update Saytype on the Mac."),
-            Self::NoSharedStore => write!(
-                f,
-                "The server runs an older Saytype. Update it to share History and Words."
-            ),
-            Self::TooOldForThis => write!(
+            Self::ServerTooOld => write!(
                 f,
                 "The server runs an older Saytype that can't do this. Update it on the Mac."
             ),
@@ -569,7 +564,7 @@ async fn open_store(address: &str) -> Result<Connection, ClientError> {
     if shares_its_store(&info) {
         Ok(connection)
     } else {
-        Err(ClientError::NoSharedStore)
+        Err(ClientError::ServerTooOld)
     }
 }
 
@@ -591,7 +586,7 @@ pub async fn store(
         .await
         .map_err(|e| match e {
             ClientError::Refused(reason) if reason.starts_with(UNKNOWN_COMMAND) => {
-                ClientError::TooOldForThis
+                ClientError::ServerTooOld
             }
             e => e,
         })?;
@@ -763,7 +758,7 @@ mod tests {
 
         assert!(matches!(
             store(&address, "get_words", Value::Null, Vec::new()).await,
-            Err(ClientError::NoSharedStore)
+            Err(ClientError::ServerTooOld)
         ));
     }
 
@@ -791,7 +786,7 @@ mod tests {
                 Vec::new()
             )
             .await,
-            Err(ClientError::TooOldForThis)
+            Err(ClientError::ServerTooOld)
         ));
     }
 }
