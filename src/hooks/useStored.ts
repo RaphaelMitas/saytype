@@ -22,7 +22,15 @@ export function useStored<T>(changed: string, fetch: () => Promise<T>) {
       .catch((e) => ifNewest(() => setUnreachable(String(e))));
   };
 
-  useTauriEvent(changed, reload);
+  useTauriEvent<T | null>(changed, (sent) => {
+    if (sent === null) {
+      reload();
+    } else {
+      newest.current += 1;
+      setValue(sent);
+      setUnreachable(null);
+    }
+  });
   useEffect(reload, [fetch]);
 
   return { value, setValue, unreachable, reload };

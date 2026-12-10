@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::audio;
 use crate::config::DEFAULT_SERVER_PORT;
-use crate::store::{Change, Reply, CHANGE_EVENTS};
+use crate::store::{Change, Reply, CHANGE_EVENTS, REFETCHED_FROM_THE_SERVER};
 
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_UTTERANCE_SECONDS: usize = 30 * 60;
@@ -596,7 +596,7 @@ pub async fn follow_changes(
     connection
         .send(&Event::new("saytype-subscribe", Value::Null))
         .await?;
-    for missed_while_away in ["history-changed", "words-changed"] {
+    for missed_while_away in REFETCHED_FROM_THE_SERVER {
         on_change(missed_while_away, Value::Null);
     }
     loop {

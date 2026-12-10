@@ -54,9 +54,14 @@ pub fn status() -> UpdateStatus {
     STATE.lock().unwrap().status.clone()
 }
 
+fn publish(app: &AppHandle, status: UpdateStatus) {
+    let _ = app.emit("update-status", &status);
+    crate::store::share("server-update-status", status);
+}
+
 fn set_status(app: &AppHandle, status: UpdateStatus) {
     STATE.lock().unwrap().status = status.clone();
-    let _ = app.emit("update-status", status);
+    publish(app, status);
 }
 
 pub fn start(app: &AppHandle) {
@@ -85,7 +90,7 @@ pub async fn check_and_download(app: &AppHandle) {
         }
         state.status = UpdateStatus::Checking;
     }
-    let _ = app.emit("update-status", UpdateStatus::Checking);
+    publish(app, UpdateStatus::Checking);
 
     match download(app).await {
         Ok(Some(pending)) => {
@@ -178,6 +183,15 @@ fn installed_version() -> Option<String> {
     plist::from_file::<_, InfoPlist>(info_plist)
         .ok()
         .map(|info| info.version)
+}
+
+pub fn restart_to_update(app: &AppHandle) -> Result<(), String> {
+    if !matches!(status(), UpdateStatus::Ready { .. }) {
+        return Err("No update is ready to install".to_string());
+    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || install_and_restart(&handle))
+        .map_err(|e| e.to_string())
 }
 
 pub fn install_and_restart(app: &AppHandle) {

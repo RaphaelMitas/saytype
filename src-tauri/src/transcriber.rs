@@ -14,7 +14,7 @@ fn follow_the_servers_store(app_handle: &tauri::AppHandle, server: &str) {
                 let _ = app_handle.emit(event, payload);
             })
             .await;
-            for shown_from_the_server in ["history-changed", "words-changed"] {
+            for shown_from_the_server in store::REFETCHED_FROM_THE_SERVER {
                 let _ = app_handle.emit(shown_from_the_server, ());
             }
             let retry_in = match lost {

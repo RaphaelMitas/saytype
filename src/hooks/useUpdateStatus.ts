@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { store } from "@/lib/store";
 
 export type UpdateStatus =
   | { state: "disabled" | "idle" | "checking" | "upToDate" }
@@ -26,4 +27,16 @@ export async function checkForUpdates(): Promise<void> {
 
 export async function installUpdate(): Promise<void> {
   await invoke("install_update");
+}
+
+export async function getServerUpdateStatus(): Promise<UpdateStatus> {
+  return await store("get_update_status");
+}
+
+export async function checkServerForUpdates(): Promise<void> {
+  await store("check_for_updates");
+}
+
+export async function installServerUpdate(): Promise<void> {
+  await store("install_update");
 }

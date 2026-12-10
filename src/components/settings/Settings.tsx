@@ -159,7 +159,9 @@ export function Settings({ platform, runningNetwork, hotkey, onHotkeyChange }: S
             />
           </>
         )}
-        {page === "about" && <AboutPage platform={platform} update={update} />}
+        {page === "about" && (
+          <AboutPage platform={platform} mode={runningNetwork.mode} update={update} />
+        )}
       </div>
     </div>
   );
