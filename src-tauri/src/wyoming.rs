@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 
 use crate::audio;
 use crate::config::DEFAULT_SERVER_PORT;
-use crate::store::{Change, Reply, CHANGE_EVENTS, REFETCHED_FROM_THE_SERVER};
+use crate::store::{Change, Reply, CHANGE_EVENTS, REFETCHED_FROM_THE_SERVER, UNKNOWN_COMMAND};
 
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_UTTERANCE_SECONDS: usize = 30 * 60;
@@ -391,6 +391,7 @@ pub enum ClientError {
     Unreachable(String),
     NotSaytype2,
     NoSharedStore,
+    TooOldForThis,
     Refused(String),
     Lost(String),
 }
@@ -408,6 +409,10 @@ impl std::fmt::Display for ClientError {
             Self::NoSharedStore => write!(
                 f,
                 "The server runs an older Saytype. Update it to share History and Words."
+            ),
+            Self::TooOldForThis => write!(
+                f,
+                "The server runs an older Saytype that can't do this. Update it on the Mac."
             ),
             Self::Refused(reason) => write!(f, "{reason}"),
             Self::Lost(reason) => write!(f, "Lost the connection to the server ({reason})"),
@@ -581,7 +586,15 @@ pub async fn store(
     );
     call.payload = audio;
     connection.send(&call).await?;
-    let mut result = connection.reply("saytype-result").await?;
+    let mut result = connection
+        .reply("saytype-result")
+        .await
+        .map_err(|e| match e {
+            ClientError::Refused(reason) if reason.starts_with(UNKNOWN_COMMAND) => {
+                ClientError::TooOldForThis
+            }
+            e => e,
+        })?;
     Ok(Reply {
         value: result.data.remove("value").unwrap_or(Value::Null),
         audio: result.payload,
@@ -751,6 +764,34 @@ mod tests {
         assert!(matches!(
             store(&address, "get_words", Value::Null, Vec::new()).await,
             Err(ClientError::NoSharedStore)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_lacks_a_command_asks_to_be_updated() {
+        let listeners = listen(0).unwrap();
+        let port = listeners[0].local_addr().unwrap().port();
+        let (changed, _) = broadcast::channel(1);
+        serve(
+            listeners,
+            Server {
+                transcribe: Box::new(|_| Box::pin(async { Ok(String::new()) })),
+                store: Box::new(|command, _, _| {
+                    Box::pin(async move { Err(format!("{UNKNOWN_COMMAND} {command}")) })
+                }),
+                changes: Box::new(move || changed.subscribe()),
+            },
+        );
+
+        assert!(matches!(
+            store(
+                &format!("127.0.0.1:{port}"),
+                "get_update_status",
+                Value::Null,
+                Vec::new()
+            )
+            .await,
+            Err(ClientError::TooOldForThis)
         ));
     }
 }

@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import { useTauriEvent } from "@/hooks/useTauriEvent";
+import { useStored } from "@/hooks/useStored";
 import { store } from "@/lib/store";
 
 export type UpdateStatus =
@@ -9,16 +8,12 @@ export type UpdateStatus =
   | { state: "ready"; version: string }
   | { state: "error"; message: string };
 
+async function getUpdateStatus(): Promise<UpdateStatus> {
+  return await invoke("get_update_status");
+}
+
 export function useUpdateStatus(): UpdateStatus | null {
-  const [status, setStatus] = useState<UpdateStatus | null>(null);
-
-  useTauriEvent<UpdateStatus>("update-status", setStatus);
-
-  useEffect(() => {
-    invoke<UpdateStatus>("get_update_status").then(setStatus).catch(console.error);
-  }, []);
-
-  return status;
+  return useStored("update-status", getUpdateStatus).value;
 }
 
 export async function checkForUpdates(): Promise<void> {

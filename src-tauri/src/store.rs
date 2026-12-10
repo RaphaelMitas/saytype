@@ -32,6 +32,8 @@ pub const CHANGE_EVENTS: [&str; 4] = [
 pub const REFETCHED_FROM_THE_SERVER: [&str; 3] =
     ["history-changed", "words-changed", "server-update-status"];
 
+pub const UNKNOWN_COMMAND: &str = "Saytype doesn't know the command";
+
 static CHANGES: LazyLock<broadcast::Sender<Change>> = LazyLock::new(|| broadcast::channel(64).0);
 
 pub fn changes() -> broadcast::Receiver<Change> {
@@ -118,7 +120,7 @@ fn run(
             value(())
         }
         "install_update" => value(updater::restart_to_update(app_handle)?),
-        _ => Err(format!("Saytype doesn't know the command {command}")),
+        _ => Err(format!("{UNKNOWN_COMMAND} {command}")),
     }
 }
 

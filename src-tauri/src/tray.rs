@@ -52,7 +52,11 @@ fn setup_tray_inner(app: &AppHandle, tooltip: &str) -> Result<(), Box<dyn std::e
         .tooltip(tooltip)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "settings" => show_settings(app),
-            "install_update" => crate::updater::install_and_restart(app),
+            "install_update" => {
+                if let Err(e) = crate::updater::restart_to_update(app) {
+                    eprintln!("[UPDATER] {}", e);
+                }
+            }
             "check_updates" => {
                 show_settings(app);
                 let _ = app.emit("show-about", ());

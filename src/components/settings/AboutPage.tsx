@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { RestartButton } from "@/components/settings/RestartButton";
 import { Button } from "@/components/ui/button";
 import type { Platform } from "@/hooks/usePermissions";
 import { useStored } from "@/hooks/useStored";
@@ -44,23 +45,14 @@ function UpdateSection({
   onCheck: () => Promise<void>;
   onRestart?: { label: string; run: () => Promise<void> };
 }) {
-  const [restarting, setRestarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const busy = update.state === "checking" || update.state === "downloading";
   const status = failure ?? statusText(update);
+  const fail = (error: unknown) => setFailure(String(error));
 
   const check = () => {
     setFailure(null);
-    onCheck().catch((e) => setFailure(String(e)));
-  };
-
-  const restart = (run: () => Promise<void>) => {
-    setFailure(null);
-    setRestarting(true);
-    run().catch((e) => {
-      setFailure(String(e));
-      setRestarting(false);
-    });
+    onCheck().catch(fail);
   };
 
   return (
@@ -83,9 +75,7 @@ function UpdateSection({
         </Button>
       )}
       {update.state === "ready" && onRestart && (
-        <Button size="sm" disabled={restarting} onClick={() => restart(onRestart.run)}>
-          {restarting ? "Restarting…" : onRestart.label}
-        </Button>
+        <RestartButton label={onRestart.label} restart={onRestart.run} onError={fail} />
       )}
     </div>
   );
@@ -103,6 +93,7 @@ function ServerUpdateSection() {
       )}
       {!unreachable && update && update.state !== "disabled" && (
         <UpdateSection
+          key={update.state}
           update={update}
           onCheck={checkServerForUpdates}
           onRestart={{ label: "Restart Server to Update", run: installServerUpdate }}
@@ -139,7 +130,7 @@ export function AboutPage({
       </p>
       {update && update.state !== "disabled" && (
         <div className="mt-3">
-          <UpdateSection update={update} onCheck={checkForUpdates} />
+          <UpdateSection key={update.state} update={update} onCheck={checkForUpdates} />
         </div>
       )}
       {mode === "client_only" && <ServerUpdateSection />}
