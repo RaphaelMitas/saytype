@@ -114,22 +114,23 @@ jobs:
 
       - name: Build macOS app
         uses: ./.github/actions/build-macos
+        with:
+          cache: "true"
+          tauri-args: --bundles app
 
-      - name: E2E — sidecar protocol and transcription
+      - name: E2E — sidecar trains and applies custom words
         timeout-minutes: 25
-        run: |
-          TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
-          python3 tests/e2e/sidecar_e2e.py "src-tauri/binaries/transcribe-server-$TRIPLE"
+        run: pnpm e2e:sidecar
 
       - name: E2E — bundled app transcribes fixture
         timeout-minutes: 25
-        run: ./tests/e2e/app_e2e.sh
+        run: pnpm e2e:app
 
       - name: E2E — bundled app serves Wyoming
         timeout-minutes: 25
         run: |
           python3 -m pip install wyoming
-          python3 tests/e2e/wyoming_e2e.py
+          pnpm e2e:wyoming
 
   python:
     name: Python
