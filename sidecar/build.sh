@@ -18,6 +18,13 @@ fi
 
 source "$SCRIPT_DIR/venv/bin/activate"
 
+if [ "${1:-}" = "--resolve-deps" ]; then
+    mkdir -p "$SCRIPT_DIR/build"
+    pip install --quiet --dry-run --ignore-installed \
+        --report "$SCRIPT_DIR/build/resolved-deps.json" -r "$SCRIPT_DIR/requirements.txt"
+    exit 0
+fi
+
 echo "Installing dependencies..."
 pip install --upgrade pip
 pip install -r "$SCRIPT_DIR/requirements.txt"

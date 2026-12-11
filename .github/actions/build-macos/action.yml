@@ -6,8 +6,8 @@ inputs:
     description: "Git tag for version sync (optional, skipped if empty)"
     required: false
     default: ""
-  rust-cache:
-    description: "Reuse compiled Rust dependencies from the Actions cache"
+  cache:
+    description: "Reuse compiled Rust dependencies and an unchanged sidecar binary from the Actions cache"
     required: false
     default: "false"
   tauri-args:
@@ -35,7 +35,7 @@ runs:
       uses: dtolnay/rust-toolchain@stable
 
     - name: Cache Rust build
-      if: inputs.rust-cache == 'true'
+      if: inputs.cache == 'true'
       uses: Swatinem/rust-cache@v2
       with:
         workspaces: src-tauri
@@ -45,7 +45,21 @@ runs:
       shell: bash
       run: sudo xcode-select -s "$(find -E /Applications -maxdepth 1 -type d -regex '.*/Xcode_[0-9.]+\.app' | sort -V | tail -1)"
 
+    - name: Resolve sidecar dependencies
+      if: inputs.cache == 'true'
+      shell: bash
+      run: sidecar/build.sh --resolve-deps
+
+    - name: Cache sidecar binary
+      id: sidecar-cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: src-tauri/binaries
+        key: ${{ runner.os }}-${{ runner.arch }}-sidecar-${{ hashFiles('sidecar/*', 'sidecar/build/resolved-deps.json') }}
+
     - name: Build sidecar
+      if: steps.sidecar-cache.outputs.cache-hit != 'true'
       shell: bash
       run: cd sidecar && ./build.sh
 

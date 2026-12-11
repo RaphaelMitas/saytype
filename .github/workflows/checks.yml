@@ -115,7 +115,7 @@ jobs:
       - name: Build macOS app
         uses: ./.github/actions/build-macos
         with:
-          rust-cache: "true"
+          cache: "true"
           tauri-args: --bundles app
 
       - name: E2E — sidecar trains and applies custom words
