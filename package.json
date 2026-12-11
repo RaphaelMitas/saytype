@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.2.1",
   "type": "module",
-  "packageManager": "pnpm@12.27.0",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "test -f \"src-tauri/binaries/transcribe-server-$(rustc -vV | sed -n 's/^host: //p')\" || sidecar/build.sh && vite",
     "build": "tsc && vite build",
