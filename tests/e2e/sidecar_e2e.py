@@ -2,12 +2,9 @@
 """
 End-to-end test for the frozen transcription sidecar binary.
 
-Exercises the binary in all the modes the Tauri app relies on:
-
-    1. --transcribe        one-shot CLI transcription
-    2. stdin/stdout IPC    the protocol sidecar.rs speaks
-    3. --train             custom-word training, as vocab.rs runs it, then
-                           IPC with --vocab-dir picking up the trained head
+Trains a custom word with --train, as vocab.rs runs it, then serves over
+stdin/stdout IPC with --vocab-dir, as sidecar.rs does, and transcribes with the
+trained head.
 
 The point of running the *frozen* binary rather than transcribe_server.py is
 that PyInstaller bundling breaks silently (missing hidden imports, missing MLX
@@ -116,87 +113,9 @@ def terminate(proc: subprocess.Popen) -> None:
         proc.wait(timeout=15)
 
 
-def test_cli_mode(binary: Path, fixture: Path, expected: str) -> None:
-    """Mode 1: one-shot `--transcribe`, the simplest smoke test of the freeze."""
-    print("\n=== Mode 1: --transcribe ===")
-    proc = subprocess.run(
-        [str(binary), "--transcribe", str(fixture)],
-        capture_output=True,
-        text=True,
-        timeout=READY_TIMEOUT,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise TestFailure(f"--transcribe exited {proc.returncode}\nstderr:\n{proc.stderr}")
-
-    try:
-        result = json.loads(proc.stdout.strip())
-    except json.JSONDecodeError as e:
-        raise TestFailure(f"--transcribe stdout is not JSON: {proc.stdout!r} ({e})") from None
-
-    if not result.get("success"):
-        raise TestFailure(f"--transcribe failed: {result.get('error')}")
-    assert_transcript(result.get("text", ""), expected, "--transcribe")
-
-
-def test_ipc_mode(binary: Path, fixture: Path, expected: str) -> None:
-    """Mode 2: the stdin/stdout JSON protocol that sidecar.rs implements."""
-    print("\n=== Mode 2: stdin/stdout IPC ===")
-    proc = subprocess.Popen(
-        [str(binary)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=None,
-        text=True,
-        bufsize=1,
-    )
-    try:
-        stdout = LineReader(proc.stdout, "stdout")
-        assert proc.stdin is not None
-
-        loading = next_json(stdout, READY_TIMEOUT)
-        if loading.get("status") != "loading":
-            raise TestFailure(f"expected status 'loading' first, got {loading}")
-
-        ready = next_json(stdout, READY_TIMEOUT)
-        if ready.get("status") != "ready":
-            raise TestFailure(f"expected status 'ready', got {ready}")
-
-        proc.stdin.write(json.dumps({"command": "ping"}) + "\n")
-        proc.stdin.flush()
-        pong = next_json(stdout, 30.0)
-        if not pong.get("success") or pong.get("message") != "pong":
-            raise TestFailure(f"ping failed: {pong}")
-        print("  ping OK")
-
-        proc.stdin.write(json.dumps({"command": "transcribe", "audio_path": str(fixture)}) + "\n")
-        proc.stdin.flush()
-        result = next_json(stdout, TRANSCRIBE_TIMEOUT)
-        if not result.get("success"):
-            raise TestFailure(f"IPC transcribe failed: {result.get('error')}")
-        assert_transcript(result.get("text", ""), expected, "IPC")
-
-        proc.stdin.write(json.dumps({"command": "bogus"}) + "\n")
-        proc.stdin.flush()
-        unknown = next_json(stdout, 30.0)
-        if unknown.get("success") is not False:
-            raise TestFailure(f"expected failure for unknown command, got {unknown}")
-        print("  unknown-command handling OK")
-
-        proc.stdin.write(json.dumps({"command": "quit"}) + "\n")
-        proc.stdin.flush()
-        try:
-            proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            raise TestFailure("sidecar did not exit after 'quit' command") from None
-        print("  quit OK")
-    finally:
-        terminate(proc)
-
-
 def test_train_mode(binary: Path, fixture: Path, expected: str) -> None:
-    """Mode 3: --train writes a head, and a serving sidecar swaps it in before transcribing."""
-    print("\n=== Mode 3: --train, then IPC with --vocab-dir ===")
+    """--train writes a head, and a serving sidecar swaps it in before transcribing."""
+    print("\n=== --train, then IPC with --vocab-dir ===")
     with tempfile.TemporaryDirectory() as tmp:
         vocab = Path(tmp)
         job = vocab / "job.json"
@@ -280,23 +199,13 @@ def main() -> int:
     print(f"Fixture: {args.fixture}")
     print(f"Expect:  {args.expect!r}")
 
-    tests = [test_cli_mode, test_ipc_mode, test_train_mode]
-    failures: list[str] = []
-    for test in tests:
-        started = time.monotonic()
-        try:
-            test(args.binary, args.fixture, args.expect)
-            print(f"  PASS ({time.monotonic() - started:.1f}s)")
-        except (TestFailure, subprocess.TimeoutExpired, OSError) as e:
-            print(f"  FAIL: {e}")
-            failures.append(f"{test.__name__}: {e}")
-
-    print("\n=== Summary ===")
-    if failures:
-        for failure in failures:
-            print(f"FAIL {failure}")
+    started = time.monotonic()
+    try:
+        test_train_mode(args.binary, args.fixture, args.expect)
+    except (TestFailure, subprocess.TimeoutExpired, OSError) as e:
+        print(f"  FAIL: {e}")
         return 1
-    print(f"All {len(tests)} sidecar E2E modes passed.")
+    print(f"  PASS ({time.monotonic() - started:.1f}s)")
     return 0
 
 

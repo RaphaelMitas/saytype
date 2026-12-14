@@ -18,6 +18,19 @@ fi
 
 source "$SCRIPT_DIR/venv/bin/activate"
 
+if [ "${1:-}" = "--fingerprint" ]; then
+    cd "$SCRIPT_DIR"
+    mkdir -p build
+    {
+        sw_vers -productVersion | cut -d. -f1
+        python -VV
+        pip install --dry-run --ignore-installed -r requirements.txt | grep "^Would install"
+        shasum -a 256 *.py build.sh requirements.txt
+    } > build/fingerprint.txt
+    cat build/fingerprint.txt
+    exit 0
+fi
+
 echo "Installing dependencies..."
 pip install --upgrade pip
 pip install -r "$SCRIPT_DIR/requirements.txt"
