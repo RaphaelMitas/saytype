@@ -20,8 +20,11 @@ source "$SCRIPT_DIR/venv/bin/activate"
 
 if [ "${1:-}" = "--resolve-deps" ]; then
     mkdir -p "$SCRIPT_DIR/build"
-    pip install --quiet --dry-run --ignore-installed \
-        --report "$SCRIPT_DIR/build/resolved-deps.json" -r "$SCRIPT_DIR/requirements.txt"
+    {
+        sw_vers -productVersion | cut -d. -f1
+        python -VV
+        pip install --dry-run --ignore-installed -r "$SCRIPT_DIR/requirements.txt" | grep "^Would install"
+    } > "$SCRIPT_DIR/build/resolved-deps.txt"
     exit 0
 fi
 

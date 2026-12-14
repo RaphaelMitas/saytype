@@ -56,7 +56,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: src-tauri/binaries
-        key: ${{ runner.os }}-${{ runner.arch }}-sidecar-${{ hashFiles('sidecar/*', 'sidecar/build/resolved-deps.json') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-sidecar-${{ hashFiles('sidecar/*', 'sidecar/build/resolved-deps.txt') }}
 
     - name: Build sidecar
       if: steps.sidecar-cache.outputs.cache-hit != 'true'
