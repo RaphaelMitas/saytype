@@ -31,14 +31,7 @@ import { installUpdate, useUpdateStatus } from "@/hooks/useUpdateStatus";
 import type { NetworkConfig } from "@/lib/network";
 
 type Page =
-  | "general"
-  | "hotkey"
-  | "words"
-  | "history"
-  | "post_processing"
-  | "mode"
-  | "permissions"
-  | "about";
+  "general" | "hotkey" | "words" | "history" | "post_processing" | "mode" | "permissions" | "about";
 
 interface NavItem {
   page: Page;
