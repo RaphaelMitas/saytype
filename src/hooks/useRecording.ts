@@ -5,9 +5,7 @@ import { useTauriEvent } from "@/hooks/useTauriEvent";
 export type RecordingState = "initializing" | "idle" | "recording" | "processing";
 
 export type SidecarStatus =
-  | { state: "loading" }
-  | { state: "ready" }
-  | { state: "failed"; error: string };
+  { state: "loading" } | { state: "ready" } | { state: "failed"; error: string };
 
 export interface Transcription {
   text: string;
