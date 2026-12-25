@@ -2,7 +2,9 @@ use std::ptr::null;
 
 use windows::core::{Error, HSTRING};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Media::Audio::{
+    eCommunications, eConsole, eRender, ERole, IMMDeviceEnumerator, MMDeviceEnumerator,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
@@ -14,26 +16,32 @@ fn devices() -> Result<IMMDeviceEnumerator, Error> {
     }
 }
 
-fn default_output_id() -> Result<HSTRING, Error> {
-    unsafe {
-        let id = devices()?
-            .GetDefaultAudioEndpoint(eRender, eConsole)?
-            .GetId()?;
-        let owned = id.to_hstring();
-        CoTaskMemFree(Some(id.as_ptr().cast()));
-        Ok(owned)
-    }
+#[derive(PartialEq)]
+pub struct Output {
+    id: HSTRING,
 }
 
-pub struct Output(HSTRING);
-
 impl Output {
-    pub fn current_default() -> Result<Self, String> {
-        default_output_id().map(Self).map_err(|e| e.to_string())
+    pub fn defaults() -> Vec<Self> {
+        let mut outputs: Vec<Self> = [eConsole, eCommunications]
+            .into_iter()
+            .filter_map(|role| Self::default_for(role).ok())
+            .collect();
+        outputs.dedup();
+        outputs
+    }
+
+    fn default_for(role: ERole) -> Result<Self, Error> {
+        unsafe {
+            let raw = devices()?.GetDefaultAudioEndpoint(eRender, role)?.GetId()?;
+            let id = raw.to_hstring();
+            CoTaskMemFree(Some(raw.as_ptr().cast()));
+            Ok(Self { id })
+        }
     }
 
     fn volume(&self) -> Result<IAudioEndpointVolume, Error> {
-        unsafe { devices()?.GetDevice(&self.0)?.Activate(CLSCTX_ALL, None) }
+        unsafe { devices()?.GetDevice(&self.id)?.Activate(CLSCTX_ALL, None) }
     }
 
     pub fn is_muted(&self) -> Result<bool, String> {

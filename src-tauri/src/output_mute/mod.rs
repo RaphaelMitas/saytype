@@ -10,37 +10,39 @@ use windows::Output;
 
 use std::sync::{Mutex, MutexGuard};
 
-static MUTED_BY_US: Mutex<Option<Output>> = Mutex::new(None);
+static MUTED_BY_US: Mutex<Vec<Output>> = Mutex::new(Vec::new());
 
-fn muted_by_us() -> MutexGuard<'static, Option<Output>> {
+fn muted_by_us() -> MutexGuard<'static, Vec<Output>> {
     MUTED_BY_US.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn mute() -> bool {
-    match mute_default_output() {
-        Ok(muted) => muted,
-        Err(e) => {
-            eprintln!("[AUDIO] Couldn't mute the output: {}", e);
-            false
+    let mut muted_by_us = muted_by_us();
+    let already_muted = muted_by_us.len();
+    for output in Output::defaults() {
+        match silence(&output) {
+            Ok(true) => muted_by_us.push(output),
+            Ok(false) => {}
+            Err(e) => eprintln!("[AUDIO] Couldn't mute an output: {}", e),
         }
     }
+    muted_by_us.len() > already_muted
 }
 
-fn mute_default_output() -> Result<bool, String> {
-    let mut muted_by_us = muted_by_us();
-    let output = Output::current_default()?;
+fn silence(output: &Output) -> Result<bool, String> {
     if output.is_muted()? {
         return Ok(false);
     }
     output.set_muted(true)?;
-    *muted_by_us = Some(output);
     Ok(true)
 }
 
 pub fn restore() {
-    if let Some(output) = muted_by_us().take() {
-        if let Err(e) = output.set_muted(false) {
-            eprintln!("[AUDIO] Couldn't unmute the output: {}", e);
+    muted_by_us().retain(|output| match output.set_muted(false) {
+        Ok(()) => false,
+        Err(e) => {
+            eprintln!("[AUDIO] Couldn't unmute an output, will retry: {}", e);
+            true
         }
-    }
+    });
 }

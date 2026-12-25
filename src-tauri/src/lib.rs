@@ -484,10 +484,10 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_, event| {
             if let RunEvent::Exit = event {
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                output_mute::restore();
                 vocab::shutdown();
                 let _ = updater::install_pending();
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                output_mute::restore();
             }
         });
 }
