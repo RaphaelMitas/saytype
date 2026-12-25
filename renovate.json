@@ -9,7 +9,8 @@
     {
       "description": "The Rust crate and the npm package must move together, or `tauri build` aborts on a major/minor mismatch",
       "groupName": "tauri",
-      "matchPackageNames": ["/^tauri/", "/^@tauri-apps//"]
+      "matchPackageNames": ["/^tauri/", "/^@tauri-apps//"],
+      "matchUpdateTypes": ["major"]
     }
   ]
 }
