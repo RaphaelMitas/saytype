@@ -2,7 +2,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
 
 use crate::preview::{self, Outcome};
-use crate::{audio, history, post_processing, text_insertion, transcriber, vocab, AppState};
+use crate::{
+    audio, config, history, output_mute, post_processing, text_insertion, transcriber, vocab,
+    AppState,
+};
 
 static HOTKEY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static IN_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -46,9 +49,13 @@ fn on_hotkey_pressed(app_handle: &tauri::AppHandle) {
             return;
         }
 
-        audio::play_start_sound();
+        let muted = config::load_config().mute_while_recording && output_mute::mute();
+        if !muted {
+            audio::play_start_sound();
+        }
 
         if let Err(e) = audio::start_recording() {
+            output_mute::restore();
             eprintln!("[DEBUG] Failed to start recording: {}", e);
             return;
         }
@@ -73,6 +80,7 @@ fn on_hotkey_released(app_handle: &tauri::AppHandle) {
         if !was_recording {
             return;
         }
+        output_mute::restore();
         audio::play_stop_sound();
 
         let preview_session = preview::stop(&handle);

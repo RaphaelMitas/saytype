@@ -37,6 +37,8 @@ mockIPC(
         } satisfies NetworkConfig;
       case "get_current_hotkey":
         return { label: "Right ⌘" };
+      case "get_mute_while_recording":
+        return false;
       case "get_sidecar_status":
         return { state: "ready" } satisfies SidecarStatus;
       case "get_words":

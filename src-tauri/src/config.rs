@@ -112,6 +112,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub preview: PreviewStyle,
     #[serde(default)]
+    pub mute_while_recording: bool,
+    #[serde(default)]
     pub post_processing: crate::post_processing::Settings,
     #[serde(default)]
     pub words: Vec<Word>,

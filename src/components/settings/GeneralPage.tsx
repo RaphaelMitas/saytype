@@ -1,6 +1,5 @@
 import { cn } from "cn";
 import { Mic } from "lucide-react";
-import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/settings/PageHeader";
 import { RowText } from "@/components/settings/RowText";
 import { Section } from "@/components/settings/Section";
@@ -8,8 +7,11 @@ import { TranscriptBox } from "@/components/settings/TranscriptBox";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Switch } from "@/components/ui/switch";
 import type { UseRecordingResult } from "@/hooks/useRecording";
 import type { SelfTest } from "@/hooks/useSelfTest";
+import { useSetting } from "@/hooks/useSetting";
+import { getMuteWhileRecording, setMuteWhileRecording } from "@/lib/muteWhileRecording";
 import { DEFAULT_PORT, type NetworkConfig } from "@/lib/network";
 import { getPreviewStyle, type PreviewStyle, setPreviewStyle } from "@/lib/preview";
 
@@ -34,26 +36,37 @@ const PREVIEW_STYLES: { value: PreviewStyle; label: string; hint: string }[] = [
 ];
 
 function PreviewSetting() {
-  const [style, setStyle] = useState<PreviewStyle | null>(null);
-
-  useEffect(() => {
-    getPreviewStyle().then(setStyle).catch(console.error);
-  }, []);
+  const [style, setStyle] = useSetting(getPreviewStyle, setPreviewStyle);
 
   if (!style) return null;
 
-  const handleChange = (next: PreviewStyle) => {
-    setStyle(next);
-    setPreviewStyle(next).catch(console.error);
-  };
-
   return (
     <Section label="Live preview">
-      <SegmentedControl value={style} options={PREVIEW_STYLES} onChange={handleChange} />
+      <SegmentedControl value={style} options={PREVIEW_STYLES} onChange={setStyle} />
       <p className="text-xs text-muted-foreground">
         {PREVIEW_STYLES.find((option) => option.value === style)?.hint}
       </p>
     </Section>
+  );
+}
+
+function MuteSetting() {
+  const [mute, setMute] = useSetting(getMuteWhileRecording, setMuteWhileRecording);
+
+  if (mute === null) return null;
+
+  return (
+    <div className="flex items-center gap-3 rounded-xl border bg-card p-4">
+      <RowText
+        title="Mute computer audio while recording"
+        description="Music, videos and calls go quiet while you hold the hotkey. So does the start sound."
+      />
+      <Switch
+        aria-label="Mute computer audio while recording"
+        checked={mute}
+        onCheckedChange={setMute}
+      />
+    </div>
   );
 }
 
@@ -166,7 +179,12 @@ export function GeneralPage({
         </div>
       )}
 
-      {!serverOnly && <PreviewSetting />}
+      {!serverOnly && (
+        <>
+          <PreviewSetting />
+          <MuteSetting />
+        </>
+      )}
 
       {lastTranscription && (
         <TranscriptBox label="Last transcription" text={lastTranscription.text} />
