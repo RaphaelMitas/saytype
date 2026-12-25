@@ -2,9 +2,7 @@ use std::ptr::null;
 
 use windows::core::{Error, HSTRING};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{
-    eCommunications, eConsole, eRender, ERole, IMMDeviceEnumerator, MMDeviceEnumerator,
-};
+use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
@@ -21,16 +19,11 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn defaults() -> Vec<Self> {
-        [eConsole, eCommunications]
-            .into_iter()
-            .filter_map(|role| Self::default_for(role).ok())
-            .collect()
-    }
-
-    fn default_for(role: ERole) -> Result<Self, Error> {
+    pub fn current_default() -> Result<Self, Error> {
         unsafe {
-            let raw = devices()?.GetDefaultAudioEndpoint(eRender, role)?.GetId()?;
+            let raw = devices()?
+                .GetDefaultAudioEndpoint(eRender, eConsole)?
+                .GetId()?;
             let id = raw.to_hstring();
             CoTaskMemFree(Some(raw.as_ptr().cast()));
             Ok(Self { id })

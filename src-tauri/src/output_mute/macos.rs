@@ -1,18 +1,14 @@
-use std::ffi::c_void;
 use std::ptr::{null, NonNull};
 
-use core_foundation::base::TCFType;
-use core_foundation::string::{CFString, CFStringRef};
-use cpal::traits::{DeviceTrait, HostTrait};
 use objc2_core_audio::{
-    kAudioDevicePropertyMute, kAudioHardwarePropertyTranslateUIDToDevice,
+    kAudioDevicePropertyMute, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
     kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, AudioObjectGetPropertyData,
     AudioObjectID, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
 };
 
-const DEVICE_FOR_UID: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
-    mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+const DEFAULT_OUTPUT: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
     mScope: kAudioObjectPropertyScopeGlobal,
     mElement: kAudioObjectPropertyElementMain,
 };
@@ -33,60 +29,37 @@ fn check(status: i32) -> Result<(), String> {
     }
 }
 
-pub struct Output {
-    uid: String,
+fn read_u32(object: AudioObjectID, property: &AudioObjectPropertyAddress) -> Result<u32, String> {
+    let mut value = 0u32;
+    let mut size = U32_SIZE;
+    check(unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            NonNull::from(property),
+            0,
+            null(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut value).cast(),
+        )
+    })?;
+    Ok(value)
 }
 
-impl Output {
-    pub fn defaults() -> Vec<Self> {
-        cpal::default_host()
-            .default_output_device()
-            .and_then(|device| device.id().ok())
-            .map(|id| Self {
-                uid: id.id().to_string(),
-            })
-            .into_iter()
-            .collect()
-    }
+pub struct Output(AudioObjectID);
 
-    fn device(&self) -> Result<AudioObjectID, String> {
-        let uid = CFString::new(&self.uid);
-        let uid_ref = uid.as_concrete_TypeRef();
-        let mut device: AudioObjectID = 0;
-        let mut size = U32_SIZE;
-        check(unsafe {
-            AudioObjectGetPropertyData(
-                kAudioObjectSystemObject as AudioObjectID,
-                NonNull::from(&DEVICE_FOR_UID),
-                size_of::<CFStringRef>() as u32,
-                (&raw const uid_ref).cast::<c_void>(),
-                NonNull::from(&mut size),
-                NonNull::from(&mut device).cast(),
-            )
-        })?;
-        Ok(device)
+impl Output {
+    pub fn current_default() -> Result<Self, String> {
+        read_u32(kAudioObjectSystemObject as AudioObjectID, &DEFAULT_OUTPUT).map(Self)
     }
 
     pub fn is_muted(&self) -> Result<bool, String> {
-        let mut muted = 0u32;
-        let mut size = U32_SIZE;
-        check(unsafe {
-            AudioObjectGetPropertyData(
-                self.device()?,
-                NonNull::from(&MUTE),
-                0,
-                null(),
-                NonNull::from(&mut size),
-                NonNull::from(&mut muted).cast(),
-            )
-        })?;
-        Ok(muted != 0)
+        Ok(read_u32(self.0, &MUTE)? != 0)
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<(), String> {
         check(unsafe {
             AudioObjectSetPropertyData(
-                self.device()?,
+                self.0,
                 NonNull::from(&MUTE),
                 0,
                 null(),
