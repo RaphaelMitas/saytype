@@ -1,62 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
-  ],
-  "baseBranchPatterns": [
-    "main"
-  ],
-  "labels": [
-    "dependencies"
-  ],
-  "prConcurrentLimit": 2,
-  "minimumReleaseAge": "3 days",
-  "vulnerabilityAlerts": {
-    "description": "Security fixes bundle into a single PR and bypass prConcurrentLimit (Renovate exempts vulnerability alerts from PR/branch limits).",
-    "groupName": "security fixes",
-    "labels": [
-      "dependencies",
-      "security"
-    ],
-    "prCreation": "immediate",
-    "minimumReleaseAge": null,
-    "schedule": []
-  },
   "packageRules": [
     {
-      "groupName": "react",
-      "matchPackageNames": [
-        "react",
-        "react-dom",
-        "@types/react",
-        "@types/react-dom"
-      ]
-    },
-    {
       "groupName": "build tools",
-      "matchPackageNames": ["/^vite/", "/^@vitejs/", "typescript"]
+      "matchPackageNames": ["/^vite/", "/^@vitejs/", "typescript"],
+      "matchUpdateTypes": ["major"]
     },
     {
-      "groupName": "github actions",
-      "matchManagers": ["github-actions"]
-    },
-    {
-      "description": "One PR for every non-major update across all managers. Placed after the groups above so they only apply to majors, which still get their own PRs.",
-      "groupName": "all non-major dependencies",
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin"]
-    },
-    {
-      "description": "Must stay last: the Rust crate and the npm package must bump together or `tauri build` aborts on a major/minor mismatch. Later rules win, so this reclaims the tauri packages from the non-major group above.",
+      "description": "The Rust crate and the npm package must move together, or `tauri build` aborts on a major/minor mismatch",
       "groupName": "tauri",
-      "matchPackageNames": [
-        "/^tauri/",
-        "/^@tauri-apps//"
-      ]
+      "matchPackageNames": ["/^tauri/", "/^@tauri-apps//"],
+      "matchUpdateTypes": ["major"]
     }
-  ],
-  "pip_requirements": {
-    "managerFilePatterns": [
-      "/sidecar/requirements\\.txt$/"
-    ]
-  }
+  ]
 }
