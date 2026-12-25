@@ -8,6 +8,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows::Output;
 
+use std::error::Error;
 use std::sync::{Mutex, MutexGuard};
 
 static MUTED_BY_US: Mutex<Vec<Output>> = Mutex::new(Vec::new());
@@ -27,7 +28,7 @@ pub fn mute() {
     }
 }
 
-fn silence(output: &Output) -> Result<bool, String> {
+fn silence(output: &Output) -> Result<bool, Box<dyn Error>> {
     if output.is_muted()? {
         return Ok(false);
     }

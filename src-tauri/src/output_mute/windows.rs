@@ -16,19 +16,16 @@ fn devices() -> Result<IMMDeviceEnumerator, Error> {
     }
 }
 
-#[derive(PartialEq)]
 pub struct Output {
     id: HSTRING,
 }
 
 impl Output {
     pub fn defaults() -> Vec<Self> {
-        let mut outputs: Vec<Self> = [eConsole, eCommunications]
+        [eConsole, eCommunications]
             .into_iter()
             .filter_map(|role| Self::default_for(role).ok())
-            .collect();
-        outputs.dedup();
-        outputs
+            .collect()
     }
 
     fn default_for(role: ERole) -> Result<Self, Error> {
@@ -44,16 +41,11 @@ impl Output {
         unsafe { devices()?.GetDevice(&self.id)?.Activate(CLSCTX_ALL, None) }
     }
 
-    pub fn is_muted(&self) -> Result<bool, String> {
-        self.volume()
-            .and_then(|volume| unsafe { volume.GetMute() })
-            .map(|muted| muted.as_bool())
-            .map_err(|e| e.to_string())
+    pub fn is_muted(&self) -> Result<bool, Error> {
+        Ok(unsafe { self.volume()?.GetMute()? }.as_bool())
     }
 
-    pub fn set_muted(&self, muted: bool) -> Result<(), String> {
-        self.volume()
-            .and_then(|volume| unsafe { volume.SetMute(muted, null()) })
-            .map_err(|e| e.to_string())
+    pub fn set_muted(&self, muted: bool) -> Result<(), Error> {
+        unsafe { self.volume()?.SetMute(muted, null()) }
     }
 }
