@@ -59,7 +59,7 @@ function MuteSetting() {
     <div className="flex items-center gap-3 rounded-xl border bg-card p-4">
       <RowText
         title="Mute computer audio while recording"
-        description="Everything you're playing goes quiet while you hold the hotkey. So does the start sound."
+        description="Everything you're playing goes quiet while you hold the hotkey."
       />
       <Switch
         aria-label="Mute computer audio while recording"
