@@ -1,26 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "pip_requirements": {
-    "managerFilePatterns": ["/sidecar/requirements\\.txt$/"]
-  },
   "packageRules": [
-    {
-      "groupName": "react",
-      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
-      "matchUpdateTypes": ["major"]
-    },
     {
       "groupName": "build tools",
       "matchPackageNames": ["/^vite/", "/^@vitejs/", "typescript"],
       "matchUpdateTypes": ["major"]
     },
     {
-      "groupName": "github actions",
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["major"]
-    },
-    {
-      "description": "Must stay last: the Rust crate and the npm package must bump together or `tauri build` aborts on a major/minor mismatch. Later rules win, so this reclaims the tauri packages from the non-major group above.",
+      "description": "The Rust crate and the npm package must move together, or `tauri build` aborts on a major/minor mismatch",
       "groupName": "tauri",
       "matchPackageNames": ["/^tauri/", "/^@tauri-apps//"]
     }
