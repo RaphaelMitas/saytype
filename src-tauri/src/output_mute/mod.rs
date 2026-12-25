@@ -16,9 +16,8 @@ fn muted_by_us() -> MutexGuard<'static, Vec<Output>> {
     MUTED_BY_US.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn mute() -> bool {
+pub fn mute() {
     let mut muted_by_us = muted_by_us();
-    let already_muted = muted_by_us.len();
     for output in Output::defaults() {
         match silence(&output) {
             Ok(true) => muted_by_us.push(output),
@@ -26,7 +25,6 @@ pub fn mute() -> bool {
             Err(e) => eprintln!("[AUDIO] Couldn't mute an output: {}", e),
         }
     }
-    muted_by_us.len() > already_muted
 }
 
 fn silence(output: &Output) -> Result<bool, String> {

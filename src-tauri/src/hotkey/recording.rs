@@ -49,10 +49,10 @@ fn on_hotkey_pressed(app_handle: &tauri::AppHandle) {
             return;
         }
 
-        let muted = config::load_config().mute_while_recording && output_mute::mute();
-        if !muted {
-            audio::play_start_sound();
+        if config::load_config().mute_while_recording {
+            output_mute::mute();
         }
+        audio::play_start_sound();
 
         if let Err(e) = audio::start_recording() {
             output_mute::restore();
