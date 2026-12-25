@@ -26,7 +26,7 @@ pub fn mute() {
 fn mute_default_output() -> Result<(), Box<dyn Error>> {
     let mut muted_by_us = muted_by_us();
     let output = Output::current_default()?;
-    if !output.is_muted()? {
+    if muted_by_us.is_none() && !output.is_muted()? {
         output.set_muted(true)?;
         *muted_by_us = Some(output);
     }
