@@ -1,0 +1,42 @@
+name: Retry Release
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 20
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun a release that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already released."
+            exit 0
+          fi
+
+          NEWEST_TAG=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' | sort -V | tail -n 1)
+          if [ "$TAG" != "$NEWEST_TAG" ]; then
+            echo "$NEWEST_TAG is newer than $TAG, releasing $TAG now would take users back."
+            exit 0
+          fi
+
+          WITHOUT_RUNNER=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "cancelled" and .runner_id == 0) | .name')
+          if [ -z "$WITHOUT_RUNNER" ]; then
+            echo "Every job got a runner, so this failure is real."
+            exit 0
+          fi
+
+          echo "No runner for: $WITHOUT_RUNNER"
+          gh run rerun "$RUN_ID" --failed
