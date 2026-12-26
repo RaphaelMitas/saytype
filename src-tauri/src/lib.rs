@@ -5,6 +5,8 @@ mod config;
 mod e2e;
 mod history;
 mod hotkey;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod output_mute;
 mod post_processing;
 mod preview;
 mod sidecar;
@@ -144,6 +146,8 @@ pub(crate) fn app_bundle() -> Option<std::path::PathBuf> {
 }
 
 pub(crate) fn relaunch() -> ! {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    output_mute::restore();
     #[cfg(target_os = "macos")]
     if let Some(bundle) = app_bundle() {
         let _ = std::process::Command::new("sh")
@@ -315,6 +319,16 @@ async fn set_preview_style(style: config::PreviewStyle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn get_mute_while_recording() -> bool {
+    config::load_config().mute_while_recording
+}
+
+#[tauri::command]
+async fn set_mute_while_recording(mute: bool) -> Result<(), String> {
+    config::update(|config| config.mute_while_recording = mute)
+}
+
+#[tauri::command]
 async fn test_remote_connection(server_url: String) -> Result<String, String> {
     wyoming::describe(&server_url)
         .await
@@ -445,6 +459,8 @@ pub fn run() {
             test_remote_connection,
             get_preview_style,
             set_preview_style,
+            get_mute_while_recording,
+            set_mute_while_recording,
             restart_app,
             get_local_ip,
             get_platform,
@@ -468,6 +484,8 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_, event| {
             if let RunEvent::Exit = event {
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                output_mute::restore();
                 vocab::shutdown();
                 let _ = updater::install_pending();
             }

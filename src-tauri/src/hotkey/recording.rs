@@ -1,8 +1,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 use crate::preview::{self, Outcome};
-use crate::{audio, history, post_processing, text_insertion, transcriber, vocab, AppState};
+use crate::{
+    audio, config, history, output_mute, post_processing, text_insertion, transcriber, vocab,
+    AppState,
+};
+
+const START_SOUND_HEARD: Duration = Duration::from_millis(400);
 
 static HOTKEY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static IN_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -58,6 +64,13 @@ fn on_hotkey_pressed(app_handle: &tauri::AppHandle) {
         crate::tray::set_recording_state(&handle, true);
         let _ = handle.emit("recording-started", ());
         preview::start(&handle);
+        drop(is_recording);
+
+        tokio::time::sleep(START_SOUND_HEARD).await;
+        let is_recording = state.is_recording.lock().await;
+        if *is_recording && config::load_config().mute_while_recording {
+            output_mute::mute();
+        }
     });
 }
 
@@ -73,6 +86,7 @@ fn on_hotkey_released(app_handle: &tauri::AppHandle) {
         if !was_recording {
             return;
         }
+        output_mute::restore();
         audio::play_stop_sound();
 
         let preview_session = preview::stop(&handle);
