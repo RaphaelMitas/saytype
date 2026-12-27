@@ -11,6 +11,9 @@ on:
         required: true
         type: string
 
+concurrency:
+  group: release
+
 jobs:
   build-macos:
     runs-on: macos-26
